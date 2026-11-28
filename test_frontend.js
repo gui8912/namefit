@@ -347,7 +347,7 @@ assert.strictEqual(
 
   // modified: 一键清理：库为空要引导去编辑，有词要开启「清理库删词」并重算。
   run(`renderRules=()=>{}; saveUiState=()=>{}; preview=async()=>{ _previewed=true; };
-       toast=(m,k)=>{ _toastMsg=m; };
+       toast=(m,k)=>{ _toastMsg=m; }; schedulePreview=()=>{};
        S.enabled.noise=false; S.root='D:'; _toastMsg=''; _previewed=false;`);
   context.fetch = async () => ({ok:true, json: async()=>({ok:true, words:[]})});
   await run('oneClickClean()');
@@ -357,16 +357,25 @@ assert.strictEqual(
   context.fetch = async () => ({ok:true, json: async()=>({ok:true, words:['训练营','新版']})});
   await run('oneClickClean()');
   assert.strictEqual(run('S.enabled.noise'), true, '一键清理要开启清理库删词');
-  assert.strictEqual(fakeEl('btnClean').textContent, '✓ 已启用清理', '启用后按钮要显示状态');
+  assert.strictEqual(fakeEl('noiseToggle').checked, true, '拨动开关要跟着打开');
   assert.strictEqual(run('_previewed'), true, '有目录时应当立即重算');
   assert(run('_toastMsg').includes('已按清理库清掉 2 个词'), '要报告清了几个词');
 
-  // modified: 再点一次就是关闭（卡片已隐藏，按钮自己当开关）。
-  run(`schedulePreview=()=>{}; _toastMsg='';`);
+  // modified: 按钮点一次触发一次，再点仍触发清理，不再负责关闭。
+  run(`_previewed=false; _toastMsg='';`);
   await run('oneClickClean()');
-  assert.strictEqual(run('S.enabled.noise'), false, '再点一次要关闭清理库删词');
+  assert.strictEqual(run('S.enabled.noise'), true, '再点按钮不该关掉清理');
+  assert.strictEqual(run('_previewed'), true, '再点应再触发一次重算');
+
+  // modified: 关闭走「启用」拨动开关，按钮文字全程不变。
+  run(`_toastMsg='';`);
+  run('toggleNoise(false)');
+  assert.strictEqual(run('S.enabled.noise'), false, '拨动开关关掉要禁用清理');
+  assert.strictEqual(fakeEl('noiseToggle').checked, false, '开关状态要回显');
   assert(run('_toastMsg').includes('已关闭清理库删词'), '要提示已关闭');
-  assert.strictEqual(fakeEl('btnClean').textContent, '一键清理', '按钮文字要跟着回到未启用');
+  run('toggleNoise(true)');
+  assert.strictEqual(run('S.enabled.noise'), true, '拨回去要重新启用');
+  assert.strictEqual(fakeEl('noiseToggle').checked, true, '开关状态要回显');
 
   // modified: 查找替换历史 —— 最近 10 条、去重、最新在前；纯空格也要留（删空格用法）。
   context.localStorage.removeItem('rename-text-history-v1');

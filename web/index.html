@@ -376,8 +376,13 @@ details.cfg .inner{padding:0 11px 11px}
       </div>
       <!-- modified: 一键清理 + 清理库入口，词数直接显示，不用翻规则卡片找 -->
       <div class="cleanbar">
-        <button class="btn primary sm" id="btnClean" onclick="oneClickClean()"
-                title="把清理库里的词从所有文件名里删掉，并收尾多余分隔符；不影响你已勾的其它规则">一键清理</button>
+        <button class="btn primary sm" onclick="oneClickClean()"
+                title="按清理库里的词清一遍并立即重算预览；开关在旁边的「启用」">一键清理</button>
+        <!-- modified: 启用状态独立成拨动开关，按钮文字固定「一键清理」、点一次触发一次 -->
+        <label class="chk" title="启用后按清理库删词；关掉则文件名不清理">
+          <span class="sw"><input type="checkbox" id="noiseToggle" onchange="toggleNoise(this.checked)"><i></i></span>
+          启用
+        </label>
         <button class="btn ghost sm" onclick="openNoise()"
                 title="增删要清除的文字，关键词之间用空格分隔">清理库</button>
         <span id="cleanCount" class="hintline">清理库</span>
@@ -1089,19 +1094,22 @@ function renderRules(){
       }
     });
   });
-  syncCleanButton();  // modified: 规则列表渲染后同步上方「一键清理」的开关样式
+  syncNoiseToggle();  // modified: 规则列表渲染后同步上方「启用」拨动开关
 }
 
-// modified: 「清理库删词」卡片已从列表隐藏，上方按钮同时承担开关与状态显示。
-function syncCleanButton(){  // modified
-  const b = $('btnClean');  // modified
-  if(!b) return;  // modified
-  const on = !!S.enabled.noise;  // modified
-  b.textContent = on ? '✓ 已启用清理' : '一键清理';  // modified
-  b.classList.toggle('primary', !on);  // modified
-  b.classList.toggle('ghost', on);  // modified
-  b.title = on ? '清理库删词已启用，点此关闭；词库可用右侧「清理库」编辑'  // modified
-               : '把清理库里的词从所有文件名里删掉，并收尾多余分隔符';  // modified
+// modified: 「清理库删词」卡片已从列表隐藏，启用状态交给上方的拨动开关显示。
+function syncNoiseToggle(){  // modified
+  const t = $('noiseToggle');  // modified
+  if(t) t.checked = !!S.enabled.noise;  // modified
+}  // modified
+
+// modified: 拨动开关只管启用/关闭，不执行清理动作；「一键清理」按钮才触发清理。
+function toggleNoise(on){  // modified
+  S.enabled.noise = !!on;  // modified
+  syncNoiseToggle();  // modified
+  saveUiState();  // modified: 记住开关，刷新后保持
+  schedulePreview();  // modified: 开着就按词库算，关掉就退回规则结果
+  toast(on ? '已启用清理库删词' : '已关闭清理库删词', 'ok');  // modified
 }  // modified
 
 function resetRules(on){
@@ -2168,18 +2176,9 @@ async function openNoise(){
   }catch(e){ toast('读取清理库失败：' + e.message, 'err'); }
 }
 
-// modified: 一键清理 = 上方唯一入口，点一下开、再点一下关；词库删词照常走引擎 noise 规则。
+// modified: 一键清理 = 点一次触发一次清理；开关去留交给旁边的「启用」拨动开关。
 async function oneClickClean(){  // modified
   if(!ensureState()) return;  // modified
-  // modified: 已启用时再点就是关闭，不必再去规则列表找开关（卡片已隐藏）
-  if(S.enabled.noise){  // modified
-    S.enabled.noise = false;  // modified
-    syncCleanButton();  // modified
-    saveUiState();  // modified: 记住关闭，刷新后不再自动清理
-    schedulePreview();  // modified: 把已算出的新名退回规则结果
-    toast('已关闭清理库删词', 'ok');  // modified
-    return;  // modified
-  }  // modified
   try{  // modified
     const r = await api('/api/noise');  // modified
     const words = (r && r.words) || [];  // modified
@@ -2189,14 +2188,16 @@ async function oneClickClean(){  // modified
       openNoise();  // modified
       return;  // modified
     }  // modified
-    S.enabled.noise = true;  // modified
-    syncCleanButton();  // modified
-    saveUiState();  // modified: 记住这次开启，刷新后仍是开启
+    if(!S.enabled.noise){  // modified: 没开就顺手打开，但开关状态只由拨动开关改变
+      S.enabled.noise = true;  // modified
+      syncNoiseToggle();  // modified
+      saveUiState();  // modified
+    }  // modified
     if(!S.root){  // modified
       toast('已开启清理库（' + words.length + ' 个词），扫描目录后即可看到效果', 'ok');  // modified
       return;  // modified
     }  // modified
-    await preview();  // modified
+    await preview();  // modified: 每次点击都重算一次，和开关状态无关
     toast('已按清理库清掉 ' + words.length + ' 个词，核对无误再执行改名', 'ok');  // modified
   }catch(e){ toast('一键清理失败：' + e.message, 'err'); }  // modified
 }  // modified
