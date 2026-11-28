@@ -34,6 +34,9 @@ HOST = '127.0.0.1'
 _SESSION = {'root': '', 'items': [], 'recursive': False, 'focus': None, 'sid': '',
            'bridge_rev': 0}  # modified: 外部插件推路径后，页面据此自动刷新
 _LOCK = threading.Lock()
+# modified: 拖放助手进程句柄，避免连点按钮叠出多个窗口。
+# 只在服务进程内有效；用户手动双击 bat 开的窗口这里不知道，也不会去抢。
+_BRIDGE_PROC = {}
 _INSTANCE_LOCK = None
 
 MIME = {
@@ -457,6 +460,74 @@ class Api:
                 'count': len(items), 'truncated': truncated,
                 'trusted_roots': a['trusted_roots']}
 
+    @staticmethod
+    def pick_files(payload=None):
+        """弹原生多选文件对话框，把所选文件直接加入清单。
+
+        和 pick_folder 的分工：这个不换扫描目录，只往当前清单里加文件（父目录自动
+        授权），适合「我手上就这几个文件要改名」。选中文件所在目录会成为清单根目录
+        （仅当清单原本没有根目录时），这样才能预览与执行。
+        """
+        bridge = os.path.join(BASE, 'folder_bridge.py')
+        if not os.path.isfile(bridge):
+            return {'ok': False, 'error': '外部插件 folder_bridge.py 缺失'}
+        try:
+            out = subprocess.run([sys.executable, bridge, '--pick-files'],
+                                 capture_output=True, text=True,
+                                 encoding='utf-8', errors='replace', timeout=600)
+        except Exception as e:
+            return {'ok': False, 'error': '无法弹出文件选择框：%s' % e}
+        files = [x.strip() for x in (out.stdout or '').splitlines() if x.strip()]
+        if not files:
+            # 取消与「插件坏了」必须分开：取消是正常操作，不该弹红字。
+            return {'ok': True, 'cancel': True, 'count': 0}
+
+        # 先授权父目录：add_paths 只接受已授权目录下的文件，不会自己放行。
+        # 多选同一目录的几十个文件时去重，避免反复读写 config.json。
+        parents = []
+        seen = set()
+        for f in files:
+            parent = os.path.dirname(os.path.abspath(f))
+            key = os.path.normcase(parent)
+            if parent and os.path.isdir(parent) and key not in seen:
+                seen.add(key)
+                parents.append(parent)
+        for parent in parents:
+            Api.add_root(parent)
+
+        # 复用 add_paths：去重、focus、sid、bridge_rev 都在它里面，带当前 sid
+        # 以通过会话校验（这是服务端内部调用，不是另一个标签页）。
+        res = Api.add_paths({'paths': files, 'sid': _SESSION.get('sid', '')})
+        if not res.get('ok'):
+            return res
+        res = dict(res)
+        res['count'] = res.get('added', 0)
+        return res
+
+    @staticmethod
+    def open_bridge():
+        """调起拖放助手窗口（独立进程）；已经在跑就直接复用，不叠窗口。"""
+        with _LOCK:
+            proc = _BRIDGE_PROC.get('proc')
+            if proc is not None and proc.poll() is None:
+                return {'ok': True, 'already': True}
+        bridge = os.path.join(BASE, 'folder_bridge.py')
+        if not os.path.isfile(bridge):
+            return {'ok': False, 'error': '外部插件 folder_bridge.py 缺失'}
+        # pythonw 才不会闪一个黑控制台；找不到就退回 python。
+        exe = shell_ext.pythonw_path()
+        try:
+            proc = subprocess.Popen(
+                [exe, bridge, '--drop'], cwd=BASE,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except Exception as e:
+            return {'ok': False, 'error': '无法启动拖放助手：%s' % e}
+        with _LOCK:
+            _BRIDGE_PROC['proc'] = proc
+        return {'ok': True, 'already': False}
+
     # ---------- 扫描 ----------
     @staticmethod
     def scan(payload):
@@ -847,7 +918,9 @@ class Handler(BaseHTTPRequestHandler):
             table = {
                 '/api/roots/add': Api.add_root,
                 '/api/roots/remove': Api.remove_root,
-                '/api/pick-folder': lambda p: Api.pick_folder(),
+                '/api/pick-folder': Api.pick_folder,       # modified: 原来用 lambda 吞掉了 payload，auth_only 永远不生效
+                '/api/pick-files': Api.pick_files,         # modified: 空状态「选择文件」
+                '/api/open-bridge': lambda p: Api.open_bridge(),  # modified: 空状态「拖动路径」
                 '/api/scan': Api.scan,
                 '/api/preview': Api.preview,
                 '/api/execute': Api.execute,

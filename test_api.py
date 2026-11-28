@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import unittest
+from unittest import mock  # modified
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
@@ -109,6 +110,58 @@ class ApiTest(unittest.TestCase):
         self.assertIsNone(engine.get_journal('../config'))
         self.assertIsNone(engine.get_journal('..\\..\\config'))
         self.assertIsNone(engine.get_journal('a/b'))
+
+    def test_pick_files_adds_selected_files(self):
+        """modified: 首屏「选择文件」——多选结果要进清单，父目录自动授权。"""
+        f1 = os.path.join(ROOT, '选中的A.mp4')
+        f2 = os.path.join(ROOT, '选中的B.pdf')
+        for f in (f1, f2):
+            with open(f, 'w', encoding='utf-8') as fh:
+                fh.write('x')
+        fake = mock.Mock()
+        fake.stdout = '%s\n%s\n' % (f1, f2)
+        with mock.patch.object(app.subprocess, 'run', return_value=fake), \
+                mock.patch.object(app.Api, 'add_root',
+                                  return_value={'ok': True, 'trusted_roots': []}), \
+                mock.patch.object(app.engine, 'check_root_allowed',
+                                  return_value=(True, '')):
+            res = app.Api.pick_files({})
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['count'], 2)
+        names = sorted(i['name'] for i in app._SESSION['items'])
+        self.assertEqual(names, ['选中的A.mp4', '选中的B.pdf'])
+        self.assertTrue(app._SESSION['root'], '清单必须有根目录，预览才能跑')
+
+    def test_pick_files_cancel_is_not_error(self):
+        """modified: 用户点取消是正常操作，不能当失败弹红字。"""
+        fake = mock.Mock()
+        fake.stdout = ''
+        with mock.patch.object(app.subprocess, 'run', return_value=fake):
+            res = app.Api.pick_files({})
+        self.assertTrue(res['ok'])
+        self.assertTrue(res['cancel'])
+        self.assertEqual(res['count'], 0)
+
+    def test_pick_folder_auth_only_keeps_current_list(self):
+        """modified: 授权弹窗里的「浏览…」只授权，不能顺手换掉正在处理的清单。
+
+        路由曾写成 `lambda p: Api.pick_folder()`，把 payload 丢掉，auth_only
+        永远不生效；这个用例在那种写法下必然失败。
+        """
+        keep = os.path.join(ROOT, 'keep.txt')
+        with open(keep, 'w', encoding='utf-8') as fh:
+            fh.write('x')
+        app._SESSION['items'] = [{'name': 'keep.txt', 'path': keep}]
+        fake = mock.Mock()
+        fake.stdout = ROOT + '\n'
+        with mock.patch.object(app.subprocess, 'run', return_value=fake), \
+                mock.patch.object(app.Api, 'add_root',
+                                  return_value={'ok': True, 'trusted_roots': []}):
+            res = app.Api.pick_folder({'auth_only': True})
+        self.assertTrue(res['ok'], res)
+        self.assertTrue(res.get('auth_only'))
+        self.assertEqual(len(app._SESSION['items']), 1,
+                         '授权浏览不能清掉正在处理的清单')
 
 
 if __name__ == '__main__':

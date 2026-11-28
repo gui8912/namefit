@@ -20,6 +20,7 @@ function fakeEl(id) {
     querySelectorAll() { return []; },
     appendChild() {},
     insertAdjacentElement() {},
+    focus() {}, select() {},
   });
 }
 // modified: 规则状态持久化需要 localStorage / document.cookie 的桩。
@@ -379,5 +380,19 @@ assert.strictEqual(
   assert.strictEqual(run('S.enabled.a'), true, '方案里写的规则要开');
   assert.strictEqual(run('S.enabled.b'), false, '未写的规则不能被默认组合补成开启');
   assert.strictEqual(run('S.enabled.c'), false);
+  // modified: 首屏三入口（选择文件 / 粘贴路径 / 拖动路径）必须都在，且不能退回
+  // 「请双击 目录助手.bat」那种用户找不到东西的文案。
+  assert.strictEqual(run('typeof pickFiles'), 'function', '缺少「选择文件」入口');
+  assert.strictEqual(run('typeof pastePath'), 'function', '缺少「粘贴路径」入口');
+  assert.strictEqual(run('typeof openBridge'), 'function', '缺少「拖动路径」入口');
+  assert(!html.includes('请双击'), '空状态不应再让用户自己去项目目录找 bat');
+
+  run('toast=(m,k)=>{ _toastMsg=m; }; _toastMsg="";');
+  await run('pastePath()');   // 桩里没有 navigator → 走「读不到剪贴板」降级分支
+  assert(run('_toastMsg').includes('Ctrl+V'), '剪贴板不可用时应指引按 Ctrl+V');
+
+  assert.strictEqual(run("parsePaths('\"D:\\\\a\\\\b.mp4\"\\nD:\\\\c\\\\d.txt').length"), 2,
+                     '粘贴多行路径要全部解析出来');
+
   console.log('frontend tests: OK');
 })().catch(e => { console.error(e); process.exitCode = 1; });

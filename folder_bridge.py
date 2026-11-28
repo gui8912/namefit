@@ -9,6 +9,8 @@
   --pick      弹 Windows 现代文件夹对话框（IFileOpenDialog + FOS_PICKFOLDERS，
               带地址栏/搜索/文件列表），默认打开上次选过的目录；把真实路径打印到
               stdout，供 app.py 的 /api/pick-folder 调用。COM 不可用时回退老式框。
+  --pick-files 弹同一个现代对话框的多选文件模式，每行一个路径打印到 stdout，
+              供 /api/pick-files 使用（一进来就选文件，不必先找目录）。
   --drop      常驻一个置顶小窗口：既能接收资源管理器的 WM_DROPFILES 拖放，也有
               「选择文件…（可多选）」「选择文件夹…」两个按钮，点一下同样弹现代对话框。
               拿到真实路径后直接 POST 给本地服务，页面会自动刷新（不新开标签页）。
@@ -744,6 +746,17 @@ def main():
         # stdout 只允许出现一行路径：服务端按最后一行解析，日志一律写文件。
         print(path or '')
         log('pick -> %r' % path)
+        return 0
+    if '--pick-files' in argv:
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
+        picked = pick_native_files()
+        # 服务端按行解析：一个文件一行，取消则没有任何输出。
+        for item in picked:
+            print(item)
+        log('pick-files -> %d 项' % len(picked))
         return 0
     if '--drop' in argv:
         return drop_window()

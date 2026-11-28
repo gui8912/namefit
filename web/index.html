@@ -225,6 +225,15 @@ footer{
 .empty .big{font-size:34px;opacity:.25}
 .empty code{background:var(--panel2);padding:2px 7px;border-radius:4px;color:var(--muted);font-size:12px}
 
+/* modified: 首屏入口（选择文件 / 粘贴路径 / 拖动路径），参照澄然一新的空状态居中布局 */
+.empty.hero{gap:0;padding:26px 20px;text-align:center;min-height:100%;box-sizing:border-box}
+.empty-ico{width:68px;height:68px;margin-bottom:16px;color:var(--dim);opacity:.85}
+.empty-title{font-size:17px;font-weight:600;color:var(--fg);letter-spacing:.2px}
+.empty-sub{font-size:12.5px;color:var(--dim);line-height:1.9;margin-top:8px}
+.empty-btns{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap;justify-content:center}
+.empty-btns .btn{padding:9px 20px;font-size:13px;border-radius:7px}
+.empty-foot{font-size:11.5px;color:var(--dim);margin-top:18px;opacity:.75}
+
 /* 拖放 */
 .drophint{
   position:absolute;inset:0;display:none;align-items:center;justify-content:center;
@@ -423,13 +432,30 @@ details.cfg .inner{padding:0 11px 11px}
       </div>
 
       <div class="tbl" id="tbl">
-        <div class="empty" id="emptyHint">
-          <div class="big">⌸</div>
-          <div>扫描目录，或把文件直接拖到这里</div>
-          <div style="font-size:11.5px;line-height:1.9">
-            网页拿不到拖入文件的完整路径；想「拖进来就能用」，请双击 <b>目录助手.bat</b><br>
-            也可以 Shift+右键文件选「复制为路径」，回到页面 Ctrl+V 粘贴
+        <div class="empty hero" id="emptyHint">
+          <!-- modified: 空状态改成「大图标 + 标题 + 主按钮」，参照澄然一新的入口布局。
+               原来只写「双击 目录助手.bat」，从服务台打开根本看不到那个文件。 -->
+          <svg class="empty-ico" viewBox="0 0 72 72" aria-hidden="true">
+            <rect x="17" y="10" width="30" height="42" rx="4"
+                  fill="none" stroke="currentColor" stroke-width="2.2"/>
+            <path d="M25 22h14M25 30h14M25 38h9" stroke="currentColor"
+                  stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="48" cy="49" r="12" fill="var(--bg)"
+                    stroke="var(--accent)" stroke-width="2.2"/>
+            <path d="M42.5 49.2l3.8 3.8 7-7.4" fill="none" stroke="var(--accent)"
+                  stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="empty-title">把要改名的文件加进来</div>
+          <div class="empty-sub">扫描目录 → 预览新名 → 确认后一次改名<br>原文件不动，改名有日志可回滚</div>
+          <div class="empty-btns">
+            <button class="btn primary" onclick="pickFiles()"
+                    title="弹出 Windows 文件对话框，可多选">选择文件</button>
+            <button class="btn ghost" onclick="pastePath()"
+                    title="读取剪贴板里已复制的路径并加入列表">粘贴路径</button>
+            <button class="btn ghost" onclick="openBridge()"
+                    title="打开拖放助手小窗口，把文件拖进去就能拿到真实路径">拖动路径</button>
           </div>
+          <div class="empty-foot">文件 · 文件夹 · 可多选；也可以直接把文件拖到本页面（需先扫描目录）</div>
         </div>
       </div>
 
@@ -687,6 +713,13 @@ const executableRows = () => renderedRows().filter(  // modified
 
 /* ---------------- 基础 ---------------- */
 const $ = id => document.getElementById(id);
+
+// modified: 首屏三入口的 HTML 在文档里只有一份，清空清单后据此还原。
+// 若直接写死第二份，改文案时两边容易走偏。
+const EMPTY_HERO_HTML = (() => {
+  const el = document.getElementById('emptyHint');
+  return el && el.outerHTML ? el.outerHTML : '';
+})();
 
 function toast(msg, kind){
   const t = $('toast');
@@ -999,6 +1032,63 @@ async function pickFolder(forAuth){
   }catch(e){ toast('选择目录失败：' + e.message, 'err'); }
 }
 
+/* ---------------- 首屏三入口（modified） ---------------- */
+async function pickFiles(){
+  // 弹原生多选文件框，服务端顺手授权父目录并加入清单，这里只管刷新预览。
+  toast('请在弹出的窗口里选择文件（可多选）…');
+  try{
+    const r = await api('/api/pick-files', {});
+    if(!r.ok) return toast(r.error || '选择文件失败', 'err');
+    if(r.cancel) return toast('未选择文件');
+    S.sid = r.sid || S.sid;
+    S.root = r.root || S.root;
+    if(S.root && !$('path').value) $('path').value = S.root;
+    await preview();
+    let msg = '已加入 ' + r.count + ' 项';
+    if(r.errors && r.errors.length) msg += '，' + r.errors.length + ' 项失败：' + r.errors[0];
+    toast(msg, r.count ? 'ok' : 'err');
+  }catch(e){ toast('选择文件失败：' + e.message, 'err'); }
+}
+
+async function pastePath(){
+  // 读剪贴板里的路径。localhost 属于安全上下文，Chrome/Edge 允许在点击手势里读；
+  // 读不到就退化成「路径框已选中，请 Ctrl+V」，绝不让按钮看着没反应。
+  let text = '';
+  try{
+    if(!navigator.clipboard || !navigator.clipboard.readText)
+      throw new Error('当前浏览器不支持读取剪贴板');
+    text = await navigator.clipboard.readText();
+  }catch(e){
+    $('path').focus();
+    $('path').select();
+    return toast('读不到剪贴板（' + e.message + '）。已选中路径框，请按 Ctrl+V', 'err');
+  }
+  const paths = parsePaths(text);
+  if(!paths.length) return toast('剪贴板里没有可识别的文件路径', 'err');
+  try{
+    const r = await api('/api/add-paths', {sid: S.sid, paths});
+    if(handleStale(r)) return;
+    if(!r.ok) return toast(r.error || '添加失败', 'err');
+    S.sid = r.sid || S.sid;
+    S.root = r.root || S.root;
+    if(S.root && !$('path').value) $('path').value = S.root;
+    await preview();
+    let msg = '已加入 ' + r.added + ' 项';
+    if(r.errors && r.errors.length) msg += '，' + r.errors.length + ' 项失败：' + r.errors[0];
+    toast(msg, r.added ? 'ok' : 'err');
+  }catch(e){ toast('粘贴添加失败：' + e.message, 'err'); }
+}
+
+async function openBridge(){
+  // 点一下就调起拖放助手：不用再去项目目录里找 目录助手.bat。
+  try{
+    const r = await api('/api/open-bridge', {});
+    if(!r.ok) return toast(r.error || '无法打开拖放助手', 'err');
+    toast(r.already ? '拖放助手已经开着，把文件拖进那个小窗口即可'
+                    : '拖放助手已打开：把文件拖进小窗口，这里会自动刷新', 'ok');
+  }catch(e){ toast('无法打开拖放助手：' + e.message, 'err'); }
+}
+
 /* ---------------- 扫描 / 预览 ---------------- */
 async function scan(silent){
   const root = $('path').value.trim();
@@ -1257,7 +1347,10 @@ function renderRows(){
   const tbl = $('tbl');
   S.rows.forEach(r => { if(r.status !== 'ok') r.selected = false; });
   if(!S.rows.length){
-    tbl.innerHTML = `<div class="empty"><div class="big">∅</div><div>该目录下没有符合条件的文件</div></div>`;
+    // modified: 没扫描过（S.root 为空）就回到首屏三入口；扫描过但 0 条才显示 ∅ 提示。
+    tbl.innerHTML = S.root
+      ? `<div class="empty"><div class="big">∅</div><div>该目录下没有符合条件的文件</div></div>`
+      : EMPTY_HERO_HTML;
     syncHeaderCheckbox();
     refreshExecBtn();
     filterRows();
