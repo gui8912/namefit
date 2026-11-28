@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock  # modified
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
@@ -379,6 +380,76 @@ class EngineSafetyTest(unittest.TestCase):
         self.assertEqual(len(res['skipped']), 1, res)
         self.assertTrue(os.path.exists(os.path.join(self.dir, 'B.txt')))
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'C.txt')))
+
+
+    def test_global_trust_allows_non_system_drive(self):
+        """modified: 勾了「除系统盘外全部允许」后，非系统盘目录免授权。"""
+        def set_cfg(trust_all, roots):
+            with engine.config_lock():
+                cfg = engine.load_config()
+                cfg['trust_non_system_drives'] = trust_all
+                cfg['trusted_roots'] = roots
+                engine.save_config(cfg)
+
+        drive = os.path.splitdrive(os.path.abspath(self.ROOT))[0]
+        set_cfg(True, [])
+        try:
+            with mock.patch.object(engine, '_system_drive', return_value='z:'):
+                ok, why = engine.check_root_allowed(self.ROOT)
+            self.assertTrue(ok, why)
+            # 同一路径，把它所在盘当作系统盘 → 仍然要求显式授权
+            with mock.patch.object(engine, '_system_drive',
+                                   return_value=drive.lower()):
+                ok2, why2 = engine.check_root_allowed(self.ROOT)
+            self.assertFalse(ok2)
+            self.assertIn('尚未授权', why2)
+        finally:
+            set_cfg(False, [self.ROOT])
+
+    def test_global_trust_allows_execute(self):
+        """modified: 全局放行后，执行阶段不能再以「尚未授权」整批跳过。"""
+        src = self.make('待改名 副本.txt', 'x')
+        with engine.config_lock():
+            cfg = engine.load_config()
+            cfg['trust_non_system_drives'] = True
+            cfg['trusted_roots'] = []
+            engine.save_config(cfg)
+        try:
+            with mock.patch.object(engine, '_system_drive', return_value='z:'):
+                res = engine.execute(self.dir,
+                                     [{'src': src, 'new_name': '待改名.txt'}])
+            self.assertEqual(res.get('done'), 1, res)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, '待改名.txt')))
+        finally:
+            with engine.config_lock():
+                cfg = engine.load_config()
+                cfg['trust_non_system_drives'] = False
+                cfg['trusted_roots'] = [self.ROOT]
+                engine.save_config(cfg)
+
+    def test_global_trust_keeps_system_dirs_blocked(self):
+        """modified: 全局放行不能连系统目录一起放开。"""
+        win = os.environ.get('SystemRoot', r'C:\Windows')
+        target = os.path.join(win, 'System32')
+        if not os.path.isdir(target):
+            self.skipTest('本机没有 System32')
+        with engine.config_lock():
+            cfg = engine.load_config()
+            cfg['trust_non_system_drives'] = True
+            cfg['trusted_roots'] = []
+            engine.save_config(cfg)
+        try:
+            # 假装系统目录在非系统盘，验证黑名单优先于盘符放宽
+            with mock.patch.object(engine, '_system_drive', return_value='z:'):
+                ok, why = engine.check_root_allowed(target)
+            self.assertFalse(ok)
+            self.assertIn('系统目录', why)
+        finally:
+            with engine.config_lock():
+                cfg = engine.load_config()
+                cfg['trust_non_system_drives'] = False
+                cfg['trusted_roots'] = [self.ROOT]
+                engine.save_config(cfg)
 
 
 if __name__ == '__main__':

@@ -194,6 +194,50 @@ if IS_WIN:
     _shell32 = ctypes.WinDLL('shell32', use_last_error=True)
     _ole32 = ctypes.WinDLL('ole32', use_last_error=True)
     _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    try:
+        _shcore = ctypes.WinDLL('shcore', use_last_error=True)
+    except OSError:
+        _shcore = None
+
+    def _enable_dpi_awareness():
+        """声明进程 DPI 感知，必须在创建任何窗口之前调用。
+
+        不声明时，Windows 会先把 IFileOpenDialog 和自建窗口按 96 DPI 画一遍，
+        再整幅位图拉伸到实际缩放（125% / 150%），结果就是字体发虚、控件比例
+        和系统其它窗口对不上。启用后由系统按物理像素直接渲染，清晰且比例正常。
+
+        返回实际生效的级别，仅用于日志 / 自检；失败不影响功能。
+        """
+        try:
+            # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (HANDLE)-4，Win10 1703+
+            if _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                return 'per-monitor-v2'
+        except Exception:
+            pass
+        try:
+            # PROCESS_PER_MONITOR_DPI_AWARE == 2，Win8.1+
+            if _shcore is not None and _shcore.SetProcessDpiAwareness(2) == 0:
+                return 'per-monitor'
+        except Exception:
+            pass
+        try:
+            if _user32.SetProcessDPIAware():
+                return 'system'
+        except Exception:
+            pass
+        return 'none'
+
+    def _dpi_scale():
+        """系统 DPI 相对 96 的倍数；拿不到就按 1.0（不缩放）。"""
+        try:
+            dpi = _user32.GetDpiForSystem()
+            if dpi:
+                return max(1.0, dpi / 96.0)
+        except Exception:
+            pass
+        return 1.0
+
+    _DPI_LEVEL = 'not-set'
 
     class BROWSEINFOW(ctypes.Structure):
         _fields_ = [
@@ -601,6 +645,13 @@ def drop_window():
         log('drop_window 仅支持 Windows')
         return 1
 
+    # modified: DPI 感知 + 按比例缩放，否则 125%/150% 缩放下按钮和文字偏小
+    _enable_dpi_awareness()
+    _k = _dpi_scale()
+
+    def sc(v):
+        return int(round(v * _k))
+
     def wnd_proc(hwnd, msg, wparam, lparam):
         if msg == WM_DROPFILES:
             raw = _drop_paths(wparam)
@@ -652,7 +703,7 @@ def drop_window():
     hwnd = _user32.CreateWindowExW(
         WS_EX_TOPMOST, cls_name, '名符其实 · 拖放助手',
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-        180, 160, 470, 250, None, None, hinst, None)
+        sc(180), sc(160), sc(470), sc(250), None, None, hinst, None)  # modified: DPI 缩放
     if not hwnd:
         log('CreateWindowExW 失败: %s' % ctypes.get_last_error())
         return 1
@@ -661,16 +712,16 @@ def drop_window():
     _user32.CreateWindowExW(  # modified
         0, 'Static', '把文件 / 文件夹从资源管理器拖进窗口任意位置',  # modified
         WS_CHILD | WS_VISIBLE | SS_CENTER,  # modified
-        16, 14, 422, 32, hwnd, None, hinst, None)  # modified
+        sc(16), sc(14), sc(422), sc(32), hwnd, None, hinst, None)  # modified
     btn_files = _user32.CreateWindowExW(  # modified
         0, 'Button', '选择文件…（可多选）',  # modified
         WS_CHILD | WS_VISIBLE,  # modified
-        24, 58, 196, 34, hwnd,  # modified
+        sc(24), sc(58), sc(196), sc(34), hwnd,  # modified
         ctypes.c_void_p(IDC_BTN_FILES), hinst, None)  # modified
     btn_folder = _user32.CreateWindowExW(  # modified
         0, 'Button', '选择文件夹…',  # modified
         WS_CHILD | WS_VISIBLE,  # modified
-        240, 58, 196, 34, hwnd,  # modified
+        sc(240), sc(58), sc(196), sc(34), hwnd,  # modified
         ctypes.c_void_p(IDC_BTN_FOLDER), hinst, None)  # modified
     log('按钮创建结果: files=%s folder=%s err=%s' %  # modified
         (btn_files, btn_folder, ctypes.get_last_error()))  # modified
@@ -679,7 +730,7 @@ def drop_window():
         '也可以点上面按钮直接选，选完自动加入名符其实列表\n'  # modified
         '（下次打开会默认停在本次选过的文件夹）',  # modified
         WS_CHILD | WS_VISIBLE | SS_CENTER,  # modified
-        16, 106, 422, 76, hwnd, None, hinst, None)  # modified
+        sc(16), sc(106), sc(422), sc(76), hwnd, None, hinst, None)  # modified
     _shell32.DragAcceptFiles(hwnd, True)
     log('拖放助手窗口已启动')
 
@@ -699,6 +750,8 @@ def selftest():
     out = []
     out.append('platform: %s' % ('Windows' if IS_WIN else 'non-Windows'))
     if IS_WIN:
+        out.append('dpi: level=%s scale=%.2f' %  # modified
+                   (globals().get('_DPI_LEVEL', 'n/a'), _dpi_scale()))  # modified
         out.append('BROWSEINFOW size: %d' % ctypes.sizeof(BROWSEINFOW))
         out.append('SHBrowseForFolderW: %s' %
                    ('OK' if getattr(_shell32, 'SHBrowseForFolderW', None) else 'MISSING'))
@@ -735,6 +788,12 @@ def selftest():
 
 def main():
     argv = sys.argv[1:]
+    # modified: 必须在任何窗口创建之前声明 DPI 感知，否则系统把对话框按 96 DPI
+    # 画完再整幅拉伸，字体发虚、比例和资源管理器对不上。
+    global _DPI_LEVEL
+    if IS_WIN:
+        _DPI_LEVEL = _enable_dpi_awareness()
+        log('dpi awareness: %s scale=%.2f' % (_DPI_LEVEL, _dpi_scale()))
     if '--selftest' in argv:
         return selftest()
     if '--pick' in argv:

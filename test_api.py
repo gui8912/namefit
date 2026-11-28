@@ -111,6 +111,89 @@ class ApiTest(unittest.TestCase):
         self.assertIsNone(engine.get_journal('..\\..\\config'))
         self.assertIsNone(engine.get_journal('a/b'))
 
+    def test_add_paths_after_execute_starts_new_batch(self):
+        """执行过一批后加文件，旧清单必须自动清空，不能把已改名文件带进下一轮。"""
+        old = os.path.join(ROOT, '已改名.txt')
+        new = os.path.join(ROOT, '新一批.txt')
+        for f in (old, new):
+            with open(f, 'w', encoding='utf-8') as fh:
+                fh.write('x')
+        app._SESSION.update({'items': [{'name': '已改名.txt', 'path': old}],
+                             'root': ROOT, 'sid': 'old', 'batch_done': True})
+        with mock.patch.object(app.engine, 'check_root_allowed',
+                               return_value=(True, '')):
+            res = app.Api.add_paths({'paths': [new], 'sid': 'old'})
+        self.assertTrue(res['ok'], res)
+        names = [i['name'] for i in app._SESSION['items']]
+        self.assertEqual(names, ['新一批.txt'], '已改名的旧文件必须被清掉')
+        self.assertFalse(app._SESSION['batch_done'])
+
+    def test_scan_keep_batch_only_for_post_write_rescan(self):
+        """modified: 执行后的回显重扫保留批次标记，用户主动扫描则清掉。"""
+        app._SESSION['batch_done'] = True
+        with mock.patch.object(app.engine, 'check_root_allowed',
+                               return_value=(True, '')):
+            app.Api.scan({'root': ROOT, 'keep_batch': True})
+            self.assertTrue(app._SESSION['batch_done'], '回显重扫不能清标记')
+            app.Api.scan({'root': ROOT})
+            self.assertFalse(app._SESSION['batch_done'], '用户主动扫描要清标记')
+
+    def test_roots_global_toggle_persists(self):
+        """modified: 非系统盘全局放行开关要写进配置并回显。"""
+        import contextlib
+
+        @contextlib.contextmanager
+        def fake_lock():
+            yield
+
+        saved = {}
+        with mock.patch.object(app.engine, 'config_lock', fake_lock), \
+                mock.patch.object(app.engine, 'load_config',
+                                  return_value={'trusted_roots': [],
+                                                'trust_non_system_drives': False}), \
+                mock.patch.object(app.engine, 'save_config',
+                                  side_effect=lambda c: saved.update(c)), \
+                mock.patch.object(app.engine, '_system_drive', return_value='c:'):
+            res = app.Api.roots_global({'trust_non_system_drives': True})
+        self.assertTrue(res['ok'], res)
+        self.assertTrue(res['trust_non_system_drives'])
+        self.assertEqual(res['system_drive'], 'c:')
+        self.assertTrue(saved.get('trust_non_system_drives'),
+                        '开关必须落盘，否则重启又变回逐目录授权')
+
+    def test_paste_single_dir_switches_root(self):
+        """modified: 粘贴单个目录 = 打开该目录（扫描），不是追加到旧清单后面。"""
+        old = os.path.join(ROOT, 'old.txt')
+        with open(old, 'w', encoding='utf-8') as fh:
+            fh.write('x')
+        app._SESSION['items'] = [{'name': 'old.txt', 'path': old}]
+        app._SESSION['root'] = ROOT
+        sub = os.path.join(ROOT, 'paste_dir')
+        os.makedirs(sub, exist_ok=True)
+        with open(os.path.join(sub, 'a.mp4'), 'w', encoding='utf-8') as fh:
+            fh.write('x')
+        with mock.patch.object(app.engine, 'check_root_allowed',
+                               return_value=(True, '')):
+            res = app.Api.add_paths({'paths': [sub], 'as_root': True,
+                                     'sid': app._SESSION.get('sid', '')})
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res.get('mode'), 'scan', '单目录粘贴必须走扫描语义')
+        self.assertEqual(os.path.normcase(res['root']), os.path.normcase(sub))
+        names = [i['name'] for i in app._SESSION['items']]
+        self.assertEqual(names, ['a.mp4'], '旧清单应被替换，而不是追加')
+
+    def test_paste_single_file_still_appends(self):
+        """modified: 单文件粘贴不受 as_root 影响，仍按追加处理。"""
+        f = os.path.join(ROOT, 'one.txt')
+        with open(f, 'w', encoding='utf-8') as fh:
+            fh.write('x')
+        with mock.patch.object(app.engine, 'check_root_allowed',
+                               return_value=(True, '')):
+            res = app.Api.add_paths({'paths': [f], 'as_root': True})
+        self.assertTrue(res['ok'], res)
+        self.assertNotIn('mode', res)
+        self.assertEqual(res['added'], 1)
+
     def test_pick_files_adds_selected_files(self):
         """modified: 首屏「选择文件」——多选结果要进清单，父目录自动授权。"""
         f1 = os.path.join(ROOT, '选中的A.mp4')

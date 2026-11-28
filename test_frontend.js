@@ -18,6 +18,7 @@ function fakeEl(id) {
     classList: {add() {}, remove() {}, toggle() {}},
     addEventListener() {},
     querySelectorAll() { return []; },
+    querySelector() { return null; },  // modified: 授权列表行内编辑要用
     appendChild() {},
     insertAdjacentElement() {},
     focus() {}, select() {},
@@ -393,6 +394,46 @@ assert.strictEqual(
 
   assert.strictEqual(run("parsePaths('\"D:\\\\a\\\\b.mp4\"\\nD:\\\\c\\\\d.txt').length"), 2,
                      '粘贴多行路径要全部解析出来');
+
+  // modified: 粘贴单个目录 → 自动扫描并切换根目录，不用再点「扫描」。
+  fakeEl('path').value = '';
+  context.fetch = async () => ({ok: true, json: async () => ({
+    ok: true, mode: 'scan', root: 'D:\\资料', sid: 's2', count: 3, truncated: false
+  })});
+  run(`S.rows=[]; S.root=''; S.sid=''; renderRows=()=>{}; updateStatFromRows=()=>{};
+       preview=async()=>{ _previewed=true; }; toast=(m)=>{ _toastMsg=m; };
+       _toastMsg=''; _previewed=false;`);
+  await run("addPathsSmart(['D:\\\\资料'])");
+  assert.strictEqual(fakeEl('path').value, 'D:\\资料', '粘贴目录后路径框要切过去');
+  assert.strictEqual(run('S.root'), 'D:\\资料', '根目录要跟着切换');
+  assert.strictEqual(run('_previewed'), true, '自动扫描后要出预览');
+  assert(run('_toastMsg').includes('已自动扫描'), '应提示自动扫描了几项');
+
+  // modified: 目录授权：全局开关回显 + 每行可编辑
+  run(`S.state = {trusted_roots:['D:\\\\资料'], trust_non_system_drives:true,
+                   system_drive:'C:'}; _authEditing=-1;`);
+  run('renderAuth()');
+  assert.strictEqual(fakeEl('trustOtherDrives').checked, true, '全局开关要回显');
+  assert.strictEqual(fakeEl('sysDrive').textContent, 'C:');
+  assert(run("$('authList').innerHTML.includes('编辑')"), true, '每行要有「编辑」按钮');
+  run('_authEditing = 0; renderAuth();');
+  assert(run("$('authList').innerHTML.includes('auth-edit')"), true,
+         '编辑态要渲染成输入框');
+  run('_authEditing = -1; renderAuth();');
+
+  // modified: 执行后的回显重扫必须带 keep_batch，否则下一批不会自动换新清单
+  let scanBody = null;
+  context.fetch = async (url, opt) => {
+    scanBody = JSON.parse(opt.body);
+    return {ok: true, json: async () => ({
+      ok: true, root: 'D:\\tmp', sid: 's3', count: 0, items: [], truncated: false
+    })};
+  };
+  fakeEl('path').value = 'D:\\tmp';
+  run(`S.root='D:\\tmp'; S.sid=''; renderRows=()=>{};
+       updateStatFromRows=()=>{}; toast=()=>{};`);
+  await run('scan(true, true)');
+  assert.strictEqual(scanBody.keep_batch, true, '回显重扫要保留批次标记');
 
   console.log('frontend tests: OK');
 })().catch(e => { console.error(e); process.exitCode = 1; });

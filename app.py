@@ -32,7 +32,10 @@ HOST = '127.0.0.1'
 
 # 单用户、单活动清单；sid 防止两个标签页交替扫描后把 A 的规则套到 B 上。
 _SESSION = {'root': '', 'items': [], 'recursive': False, 'focus': None, 'sid': '',
-           'bridge_rev': 0}  # modified: 外部插件推路径后，页面据此自动刷新
+            'bridge_rev': 0,  # modified: 外部插件推路径后，页面据此自动刷新
+            # modified: 上一批已经执行过。前端会重扫回显结果，此时再加入文件
+            # 必须自动开新批次，否则已改名的旧文件会留在清单里被二次改名。
+            'batch_done': False}
 _LOCK = threading.Lock()
 # modified: 拖放助手进程句柄，避免连点按钮叠出多个窗口。
 # 只在服务进程内有效；用户手动双击 bat 开的窗口这里不知道，也不会去抢。
@@ -72,6 +75,8 @@ class Api:
         return {
             'ok': True,
             'trusted_roots': cfg['trusted_roots'],
+            'trust_non_system_drives': bool(cfg.get('trust_non_system_drives')),  # modified
+            'system_drive': engine._system_drive(),  # modified
             'max_scan': cfg['max_scan'],
             'lower_ext': cfg['lower_ext'],
             'rules': rules.rule_catalog(),
@@ -163,6 +168,15 @@ class Api:
         """按完整路径加入清单（配合「复制为路径」粘贴使用）。"""
         if _session_stale(payload):
             return {'ok': False, 'error': '清单已被另一个页面更新，请重新扫描', 'stale': True}
+        # modified: 上一批已执行完 → 加入文件即自动开新批次。
+        # 前端重扫回显的是「已改名的旧文件」，不清掉就会被下一轮规则再改一次。
+        if _SESSION.get('batch_done'):
+            with _LOCK:
+                _SESSION['items'] = []
+                _SESSION['focus'] = None
+                _SESSION['root'] = ''
+                _SESSION['sid'] = ''
+                _SESSION['batch_done'] = False
         paths = payload.get('paths') or []
         if not isinstance(paths, list):
             return {'ok': False, 'error': 'paths 必须是数组'}
@@ -173,6 +187,23 @@ class Api:
                 _SESSION['focus'] = None
                 _SESSION['root'] = ''
                 _SESSION['sid'] = uuid.uuid4().hex[:12]
+
+        # modified: 粘贴的是单个目录时按「打开这个目录」处理——等价于顶部路径框
+        # + 点扫描：替换清单、切换根目录。原来走追加语义，会把新目录的文件
+        # 接在旧清单后面、只显示新增部分，路径框还停在旧目录。
+        if payload.get('as_root') and len(paths) == 1 and isinstance(paths[0], str):
+            raw = paths[0].strip().strip('"').strip("'")
+            if raw and os.path.isdir(raw):
+                res = Api.scan({
+                    'root': raw,
+                    'recursive': bool(payload.get('recursive')),
+                    'include_dirs': bool(payload.get('include_dirs')),
+                    'keyword': '', 'include': '', 'exclude': '',
+                })
+                if res.get('ok'):
+                    res['mode'] = 'scan'
+                return res
+
         added, errors, keys = [], [], set()
         first_dir = ''
 
@@ -256,6 +287,14 @@ class Api:
         """
         if _session_stale(payload):
             return {'ok': False, 'error': '清单已被另一个页面更新，请重新扫描', 'stale': True}
+        # modified: 同 add_paths——执行过一批后，网页拖放命中旧清单的条目也要开新批次
+        if _SESSION.get('batch_done'):
+            with _LOCK:
+                _SESSION['items'] = []
+                _SESSION['focus'] = None
+                _SESSION['root'] = ''
+                _SESSION['sid'] = ''
+                _SESSION['batch_done'] = False
         names = payload.get('names') or []
         if not isinstance(names, list):
             return {'ok': False, 'error': 'names 必须是数组'}
@@ -321,6 +360,7 @@ class Api:
             _SESSION['focus'] = None
             _SESSION['root'] = ''
             _SESSION['sid'] = ''
+            _SESSION['batch_done'] = False
         return {'ok': True, 'cleared': n, 'sid': ''}
 
     # ---------- 资源管理器右键菜单 ----------
@@ -413,6 +453,21 @@ class Api:
         return {'ok': True, 'trusted_roots': cfg['trusted_roots']}
 
     @staticmethod
+    def roots_global(payload):
+        """全局授权范围开关：除系统盘外，允许直接改名其它盘符下的文件。
+
+        勾上后不再需要逐个目录授权（每次更新/换目录都点一遍太繁琐）。
+        系统目录黑名单不受影响，C 盘仍要求显式授权。
+        """
+        enabled = bool(payload.get('trust_non_system_drives'))
+        with engine.config_lock():
+            cfg = engine.load_config()
+            cfg['trust_non_system_drives'] = enabled
+            engine.save_config(cfg)
+        return {'ok': True, 'trust_non_system_drives': enabled,
+                'system_drive': engine._system_drive()}
+
+    @staticmethod
     def pick_folder(payload=None):
         """弹 Windows 原生目录对话框，并把所选目录直接加入当前会话。
 
@@ -455,6 +510,7 @@ class Api:
             _SESSION['recursive'] = False
             _SESSION['focus'] = None
             _SESSION['sid'] = uuid.uuid4().hex[:12]
+            _SESSION['batch_done'] = False  # modified: 选新目录 = 新批次
             new_sid = _SESSION['sid']
         return {'ok': True, 'path': real, 'root': real, 'sid': new_sid,
                 'count': len(items), 'truncated': truncated,
@@ -557,6 +613,10 @@ class Api:
             _SESSION['recursive'] = recursive
             _SESSION['focus'] = None       # 重新扫描即回到"全部"
             _SESSION['sid'] = uuid.uuid4().hex[:12]
+            # modified: 用户主动扫描 = 新批次；但执行后的回显重扫要保留
+            # batch_done，否则下次加入文件不会自动清空已改名的旧条目。
+            if not payload.get('keep_batch'):
+                _SESSION['batch_done'] = False
         return {
             'ok': True,
             'root': os.path.abspath(root),
@@ -645,6 +705,9 @@ class Api:
                     _SESSION['focus'] = None
                     _SESSION['root'] = ''
                     _SESSION['sid'] = ''
+                    # modified: 标记这一批已执行。前端重扫只是回显结果，
+                    # 下次加入文件要据此自动清空、开启新批次。
+                    _SESSION['batch_done'] = True
             return res
         except PermissionError as e:
             return {'ok': False, 'error': str(e)}
@@ -918,6 +981,7 @@ class Handler(BaseHTTPRequestHandler):
             table = {
                 '/api/roots/add': Api.add_root,
                 '/api/roots/remove': Api.remove_root,
+                '/api/roots/global': Api.roots_global,      # modified: 非系统盘全局放行开关
                 '/api/pick-folder': Api.pick_folder,       # modified: 原来用 lambda 吞掉了 payload，auth_only 永远不生效
                 '/api/pick-files': Api.pick_files,         # modified: 空状态「选择文件」
                 '/api/open-bridge': lambda p: Api.open_bridge(),  # modified: 空状态「拖动路径」

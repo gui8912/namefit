@@ -42,6 +42,9 @@ _DEFAULT_CONFIG = {
     'max_scan': 5000,
     'journal_keep': 300,
     'lower_ext': False,
+    # modified: 勾上后不再逐个目录授权，非系统盘下的目录直接放行。
+    # 系统目录黑名单（C:\Windows 等）仍然生效，不受这个开关影响。
+    'trust_non_system_drives': False,
 }
 
 
@@ -183,6 +186,21 @@ def is_path_blocked(path):
     return _is_blocked_norm(np, _blocked_exact_roots(), _blocked_tree_roots())
 
 
+def _system_drive():
+    """系统盘盘符（通常是 C:）。用 SystemRoot 推断，不依赖 SystemDrive 是否存在。"""
+    root = os.environ.get('SystemRoot') or os.environ.get('SystemDrive') or 'C:\\'
+    drive = os.path.splitdrive(root)[0]
+    return os.path.normcase(drive or 'C:')
+
+
+def _is_non_system_drive(path):
+    """路径是否落在非系统盘。UNC / 无盘符路径一律返回 False（前面已拦）。"""
+    drive, _ = os.path.splitdrive(os.path.abspath(path))
+    if not drive:
+        return False
+    return os.path.normcase(drive) != _system_drive()
+
+
 def check_root_allowed(path):
     """返回 (ok, reason)"""
     if not path:
@@ -198,6 +216,10 @@ def check_root_allowed(path):
         return False, '系统目录受保护，不允许批量改名'
 
     cfg = load_config()
+    # modified: 全局放宽开关。勾了「除系统盘外全部允许」就不再逐个目录授权；
+    # 系统目录黑名单在上面已经拦过，这里只放宽盘符范围。
+    if cfg.get('trust_non_system_drives') and _is_non_system_drive(real):
+        return True, ''
     for tr in cfg['trusted_roots']:
         trn = _normpath(tr)
         if np == trn:
@@ -703,6 +725,11 @@ def _execute_impl(root, pairs, note=''):
         dn = _normpath(d)
         if _is_blocked_norm(dn, blocked_exact_cache, blocked_tree_cache):
             return False, '系统目录受保护，不允许批量改名'
+        # modified: 与 check_root_allowed 保持同一套授权语义。
+        # 原来执行阶段只看 trusted_roots，全局开关开着时会出现
+        # 「能扫描能预览、执行却整批跳过并报尚未授权」。
+        if cfg_cache.get('trust_non_system_drives') and _is_non_system_drive(d):
+            return True, ''
         for tr in cfg_cache['trusted_roots']:
             trn = _normpath(tr)
             if dn == trn or dn.startswith(trn + os.sep):

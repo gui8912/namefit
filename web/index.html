@@ -136,6 +136,19 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
 .chk{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;cursor:pointer;user-select:none}
 .chk input{accent-color:var(--accent);cursor:pointer;margin:0}
 .spacer{flex:1}
+/* modified: 三行工具栏的分组竖线与名称筛选框 */
+.vsep{width:1px;height:16px;background:var(--line2);flex:0 0 auto;margin:0 2px}
+.kwbox{
+  background:var(--panel);border:1px solid var(--line2);color:var(--fg);
+  border-radius:6px;padding:6px 9px;font-size:12px;outline:none;width:150px;
+  font-family:inherit;
+}
+.kwbox:focus{border-color:var(--accent)}
+.listbar{background:var(--panel2);gap:4px;padding:6px 12px;flex-wrap:nowrap;overflow-x:auto}
+.listbar .btn{padding:5px 7px;font-size:11.5px}
+.listbar .sel{padding:4px 5px;font-size:11.5px;max-width:82px}
+.listbar .kwbox{width:112px;padding:5px 7px;font-size:11.5px}
+.listbar .vsep{margin:0 1px}
 .filterbar{
   display:flex;align-items:center;gap:8px;padding:6px 12px;flex:0 0 auto;
   border-bottom:1px solid var(--line);background:#10131a;flex-wrap:wrap;
@@ -261,6 +274,11 @@ footer{
 .kv{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed #232833}
 .kv:last-child{border:none}
 .kv b{color:var(--fg);font-weight:600}
+.kv .auth-edit{
+  flex:1;min-width:0;background:var(--panel2);border:1px solid var(--accent);
+  color:var(--fg);padding:4px 8px;border-radius:5px;outline:none;
+  font-size:12px;margin-right:8px;font-family:inherit;
+}
 
 .toast{
   position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(14px);
@@ -327,8 +345,6 @@ details.cfg .inner{padding:0 11px 11px}
       <input id="path" placeholder="输入或粘贴目录路径，例如 D:\资料\2026年会议" spellcheck="false">
       <button class="btn" onclick="pickFolder()">浏览…</button>
       <button class="btn" onclick="scan()">扫描</button>
-      <button class="btn ghost" onclick="showAuth()">目录授权</button>
-      <button class="btn ghost" onclick="showShell()" title="把本工具加进资源管理器右键菜单">右键菜单</button>
     </div>
   </header>
 
@@ -366,41 +382,17 @@ details.cfg .inner{padding:0 11px 11px}
     </aside>
 
     <section class="view">
-      <div class="toolbar">
+      <!-- modified: 三行分组：设置 / 扫描筛选 / 列表操作，别再让按钮混在一起 -->
+      <div class="toolbar settingsbar">
         <label class="chk"><input type="checkbox" id="recursive" onchange="scan()"> 含子目录</label>
         <label class="chk"><input type="checkbox" id="includeDirs"> 包含文件夹</label>
         <label class="chk"><input type="checkbox" id="lowerExt" onchange="schedulePreview()"> 扩展名小写</label>
         <label class="chk"><input type="checkbox" id="autoDedupe" onchange="schedulePreview()"> 冲突自动加序号</label>
-        <div class="spacer"></div>
-        <input id="kw" class="btn" style="background:var(--panel);width:150px;color:var(--fg)"
-               placeholder="按名称筛选…" oninput="filterRows()">
-
-        <select id="sortBy" class="sel" onchange="sortChanged()" title="排序决定序号的先后顺序">
-          <option value="name">按名称</option>
-          <option value="mtime">按修改时间</option>
-          <option value="size">按大小</option>
-          <option value="type">按类型</option>
-          <option value="none">不排序</option>
-        </select>
-        <button class="btn ghost" id="sortDir" onclick="toggleSort()" title="切换升序/降序">↑</button>
-
-        <select id="target" class="sel" onchange="preview()" title="规则作用在哪一部分">
-          <option value="name">只改主名</option>
-          <option value="ext">只改扩展名</option>
-          <option value="both">整名一起改</option>
-        </select>
-
-        <button class="btn ghost" onclick="showImport()" title="粘贴或导入 原名→新名 对照表">导入对照表</button>
-        <button class="btn ghost" onclick="exportList()" title="导出勾选条目的新旧名对照">导出清单</button>
-
-        <button class="btn ghost" onclick="checkAll(true)">全选</button>
-        <button class="btn ghost" onclick="checkAll(false)">全不选</button>
-        <button class="btn ghost" onclick="invertSelection()" title="把当前可见且可改的条目勾选状态反过来；被筛选隐藏的条目一律取消勾选">⇄ 反选</button>
-        <button class="btn ghost" onclick="showAll()" title="取消拖放形成的聚焦，显示整个目录">显示全部</button>
-        <button class="btn ghost" onclick="clearList()" title="清空列表，重新来过">清空列表</button>
-        <button class="btn" onclick="preview()">↻ 生成预览</button>
-        <button class="btn ghost" id="btnResetManual" onclick="resetManualNames()" disabled title="手工改过、对照表导入或 AI 写入的新名在重算预览时会保留；点这里清除并恢复规则计算结果">↺ 恢复规则计算</button>
-        <button class="btn" onclick="openAI()">✦ AI 语义</button>
+        <span class="vsep"></span>
+        <button class="btn ghost" onclick="showAuth()">目录授权</button>
+        <button class="btn ghost" onclick="showShell()" title="把本工具加进资源管理器右键菜单">右键菜单</button>
+        <span class="vsep"></span>
+        <button class="btn ghost" onclick="openAI()">✦ AI 语义</button>
         <button class="btn ghost" onclick="showJournals()">历史与回滚</button>
       </div>
 
@@ -413,11 +405,43 @@ details.cfg .inner{padding:0 11px 11px}
         </select>
         <button class="btn sm ghost" onclick="openFilters()"
                 title="管理筛选器的名称、扩展名与宏">管理</button>
+        <span class="vsep"></span>
         <input id="includePat" placeholder="只包含：*.pdf;*.docx（留空=全部）" spellcheck="false"
                oninput="filterChangedManually()">
         <input id="excludePat" placeholder="排除：~$*;*.tmp" spellcheck="false">
         <button class="btn sm ghost" onclick="scan()">应用并重扫</button>
         <span class="fhint">仅筛文件，目录不受影响；支持 * ?，分号隔开</span>
+      </div>
+
+      <div class="toolbar listbar">
+        <input id="kw" class="kwbox" placeholder="按名称筛选…" oninput="filterRows()">
+        <span class="vsep"></span>
+        <select id="sortBy" class="sel" onchange="sortChanged()" title="排序决定序号的先后顺序">
+          <option value="name">按名称</option>
+          <option value="mtime">按修改时间</option>
+          <option value="size">按大小</option>
+          <option value="type">按类型</option>
+          <option value="none">不排序</option>
+        </select>
+        <button class="btn ghost" id="sortDir" onclick="toggleSort()" title="切换升序/降序">↑</button>
+        <select id="target" class="sel" onchange="preview()" title="规则作用在哪一部分">
+          <option value="name">只改主名</option>
+          <option value="ext">只改扩展名</option>
+          <option value="both">整名一起改</option>
+        </select>
+        <span class="vsep"></span>
+        <button class="btn ghost" onclick="showImport()" title="粘贴或导入 原名→新名 对照表">导入对照表</button>
+        <button class="btn ghost" onclick="exportList()" title="导出勾选条目的新旧名对照">导出清单</button>
+        <span class="vsep"></span>
+        <button class="btn ghost" onclick="checkAll(true)">全选</button>
+        <button class="btn ghost" onclick="checkAll(false)">全不选</button>
+        <button class="btn ghost" onclick="invertSelection()" title="把当前可见且可改的条目勾选状态反过来；被筛选隐藏的条目一律取消勾选">⇄ 反选</button>
+        <span class="vsep"></span>
+        <button class="btn ghost" onclick="showAll()" title="取消拖放形成的聚焦，显示整个目录">显示全部</button>
+        <button class="btn ghost" onclick="clearList()" title="清空列表，重新来过">清空列表</button>
+        <span class="spacer"></span>
+        <button class="btn" onclick="preview()">↻ 生成预览</button>
+        <button class="btn ghost" id="btnResetManual" onclick="resetManualNames()" disabled title="手工改过、对照表导入或 AI 写入的新名在重算预览时会保留；点这里清除并恢复规则计算结果">↺ 恢复规则计算</button>
       </div>
 
       <div class="thead">
@@ -499,6 +523,16 @@ details.cfg .inner{padding:0 11px 11px}
     <h3>目录授权</h3>
     <div class="body">
       <div style="margin-bottom:10px">只有授权过的目录才能被扫描和改名，避免误操作整个磁盘。添加父目录后，其子目录自动获得授权。</div>
+      <!-- modified: 全局放宽开关，勾一次省得每次换目录都重新授权 -->
+      <label class="chk" style="margin-bottom:6px;align-items:flex-start">
+        <input type="checkbox" id="trustOtherDrives" onchange="toggleTrustDrives()"
+               style="margin-top:3px">
+        <span>除系统盘（<b id="sysDrive">C:</b>）外，允许直接改名其它盘符下的文件</span>
+      </label>
+      <p class="hintline" style="margin:0 0 12px">
+        勾上后不必逐个目录授权，D:、E: 等盘符下的目录直接用；
+        Windows、Program Files 这类系统目录仍受保护，C 盘也仍需显式授权。
+      </p>
       <div id="authList" style="margin-bottom:12px"></div>
       <div style="display:flex;gap:6px">
         <input id="authPath" style="flex:1;background:var(--panel2);border:1px solid var(--line2);color:var(--fg);padding:6px 9px;border-radius:5px;outline:none" placeholder="要授权的目录路径">
@@ -964,24 +998,100 @@ function isCoveredByRoots(p, roots){  // modified
   });  // modified
 }  // modified
 
+// modified: 授权列表支持行内编辑（-1 = 没有正在编辑的行）
+let _authEditing = -1;
+
 function renderAuth(){
   const box = $('authList');
-  const roots = S.state.trusted_roots || [];
+  const roots = (S.state && S.state.trusted_roots) || [];
+  // 全局开关与系统盘符跟着状态走，打开弹窗时总是显示真实值
+  const chk = $('trustOtherDrives');
+  if(chk) chk.checked = !!(S.state && S.state.trust_non_system_drives);
+  const sd = $('sysDrive');
+  if(sd) sd.textContent = ((S.state && S.state.system_drive) || 'C:').toUpperCase();
   if(!roots.length){
     box.innerHTML = '<div style="color:var(--dim);padding:6px 0">还没有授权任何目录。</div>';
     return;
   }
   // 用 data-下标 + 事件监听，不要拼内联 onclick：
   // 路径里可能出现单引号，拼进 JS 字符串会破坏语法，也是个注入点
-  box.innerHTML = roots.map((p, i) => `
-    <div class="kv"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:430px">${esc(p)}</span>
-    <button class="btn sm ghost" data-rm="${i}">移除</button></div>`).join('');
+  box.innerHTML = roots.map((p, i) => {
+    if(i === _authEditing){
+      return `<div class="kv">
+        <input class="auth-edit" data-edit="${i}" value="${esc(p)}" spellcheck="false">
+        <span style="display:flex;gap:6px;flex:0 0 auto">
+          <button class="btn sm primary" data-save="${i}">保存</button>
+          <button class="btn sm ghost" data-cancel="1">取消</button>
+        </span></div>`;
+    }
+    return `<div class="kv">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:390px">${esc(p)}</span>
+      <span style="display:flex;gap:6px;flex:0 0 auto">
+        <button class="btn sm ghost" data-editbtn="${i}">编辑</button>
+        <button class="btn sm ghost" data-rm="${i}">移除</button>
+      </span></div>`;
+  }).join('');
   box.querySelectorAll('[data-rm]').forEach(b => {
     b.addEventListener('click', () => removeRoot(roots[+b.dataset.rm]));
   });
+  box.querySelectorAll('[data-editbtn]').forEach(b => {
+    b.addEventListener('click', () => {
+      _authEditing = +b.dataset.editbtn;
+      renderAuth();
+      const inp = $('authList').querySelector('.auth-edit');
+      if(inp){ inp.focus(); inp.select(); }
+    });
+  });
+  box.querySelectorAll('[data-cancel]').forEach(b => {
+    b.addEventListener('click', () => { _authEditing = -1; renderAuth(); });
+  });
+  box.querySelectorAll('[data-save]').forEach(b => {
+    b.addEventListener('click', () => saveRootEdit(+b.dataset.save));
+  });
+  const inp = box.querySelector('.auth-edit');
+  if(inp){
+    inp.addEventListener('keydown', e => {
+      if(e.key === 'Enter'){ e.preventDefault(); saveRootEdit(+inp.dataset.edit); }
+      else if(e.key === 'Escape'){ e.preventDefault(); _authEditing = -1; renderAuth(); }
+    });
+  }
 }
 
-function showAuth(){ if(!ensureState()) return; renderAuth(); openMask('maskAuth'); }
+async function saveRootEdit(i){
+  const roots = (S.state && S.state.trusted_roots) || [];
+  const old = roots[i];
+  const inp = $('authList').querySelector('.auth-edit');
+  const v = inp ? inp.value.trim() : '';
+  if(!v || v === old){ _authEditing = -1; renderAuth(); return; }
+  try{
+    const a = await api('/api/roots/add', {path: v});
+    if(!a.ok) return toast(a.error || '新路径授权失败，原路径保持不变', 'err');
+    S.state.trusted_roots = a.trusted_roots;
+    // 先加新的再移除旧的：中途出错最多多一条授权，不会两条都丢
+    const d = await api('/api/roots/remove', {path: old});
+    if(d.ok) S.state.trusted_roots = d.trusted_roots;
+    _authEditing = -1;
+    renderAuth();
+    toast('已更新授权目录', 'ok');
+  }catch(e){ toast('更新授权失败：' + e.message, 'err'); }
+}
+
+async function toggleTrustDrives(){
+  const on = $('trustOtherDrives').checked;
+  try{
+    const r = await api('/api/roots/global', {trust_non_system_drives: on});
+    if(!r.ok) throw new Error(r.error || '保存失败');
+    S.state.trust_non_system_drives = r.trust_non_system_drives;
+    toast(on
+      ? ('已开启：' + String(r.system_drive).toUpperCase() + ' 以外的盘符可直接改名，不用再逐个目录授权')
+      : '已关闭：恢复为逐目录授权', 'ok');
+  }catch(e){
+    $('trustOtherDrives').checked = !on;   // 保存失败就把 UI 拨回去
+    toast('保存失败：' + e.message, 'err');
+  }
+}
+
+function showAuth(){ if(!ensureState()) return; _authEditing = -1; renderAuth(); openMask('maskAuth'); }
 
 async function addRoot(){
   const p = $('authPath').value.trim();
@@ -990,6 +1100,7 @@ async function addRoot(){
     const r = await api('/api/roots/add', {path: p});
     if(!r.ok) return toast(r.error || '授权失败', 'err');
     S.state.trusted_roots = r.trusted_roots;
+    _authEditing = -1;
     renderAuth();
     $('authPath').value = '';
     // modified: 授权不等于加入列表，原来只说「已授权」，用户会以为选完文件夹就该有文件。
@@ -1070,18 +1181,50 @@ async function pastePath(){
   }
   const paths = parsePaths(text);
   if(!paths.length) return toast('剪贴板里没有可识别的文件路径', 'err');
+  await addPathsSmart(paths);
+}
+
+// modified: 粘贴的统一入口。单个目录按「打开这个目录」处理（等价于点扫描），
+// 单文件 / 多路径仍按追加处理；这样粘一个目录路径就不用再点「扫描」。
+async function addPathsSmart(paths){
   try{
-    const r = await api('/api/add-paths', {sid: S.sid, paths});
+    const r = await api('/api/add-paths', {
+      sid: S.sid, paths, as_root: true,
+      recursive: $('recursive').checked, include_dirs: $('includeDirs').checked
+    });
     if(handleStale(r)) return;
-    if(!r.ok) return toast(r.error || '添加失败', 'err');
+    if(!r.ok){
+      if(r.need_auth){
+        $('authPath').value = paths[0] || '';
+        showAuth();
+        toast('该目录未授权，已帮你填好路径，点「添加」即可', 'err');
+        return;
+      }
+      return toast(r.error || '添加失败', 'err');
+    }
     S.sid = r.sid || S.sid;
+    if(r.mode === 'scan'){
+      S.root = r.root;
+      $('path').value = r.root;
+      if(r.count){
+        await preview();
+        toast('已自动扫描 ' + r.count + ' 项' + (r.truncated ? '（已达上限，仅显示部分）' : ''), 'ok');
+      }else{
+        S.previewSeq++;
+        S.rows = [];
+        renderRows();
+        updateStatFromRows();
+        toast('已自动扫描：该目录没有符合条件的文件', 'err');
+      }
+      return;
+    }
     S.root = r.root || S.root;
     if(S.root && !$('path').value) $('path').value = S.root;
     await preview();
     let msg = '已加入 ' + r.added + ' 项';
     if(r.errors && r.errors.length) msg += '，' + r.errors.length + ' 项失败：' + r.errors[0];
     toast(msg, r.added ? 'ok' : 'err');
-  }catch(e){ toast('粘贴添加失败：' + e.message, 'err'); }
+  }catch(e){ toast('添加失败：' + e.message, 'err'); }
 }
 
 async function openBridge(){
@@ -1099,7 +1242,7 @@ async function openBridge(){
 }
 
 /* ---------------- 扫描 / 预览 ---------------- */
-async function scan(silent){
+async function scan(silent, keepBatch){
   const root = $('path').value.trim();
   if(!root) return toast('请先选择目录', 'err');
   const seq = ++S.scanSeq;
@@ -1111,7 +1254,9 @@ async function scan(silent){
       keyword: '', include: $('includePat') ? $('includePat').value : '',
       exclude: $('excludePat') ? $('excludePat').value : '',
       // modified: 选中「文件夹」筛选器时只列目录（Everything 的 folder: 同义）
-      dir_only: !!(currentFilter() && currentFilter().dirOnly)
+      dir_only: !!(currentFilter() && currentFilter().dirOnly),
+      // modified: 执行后的回显重扫要保留 batch_done，这样下次加入文件才会自动开新批次
+      keep_batch: !!keepBatch
     });
     if(seq !== S.scanSeq) return;
     if(!r.ok){
@@ -1522,7 +1667,8 @@ function askExecute(){
 async function rescanAfterWrite(){
   if(S.root){
     $('path').value = S.root;
-    await scan(true);
+    // modified: 这次扫描只是回显改名结果，不代表用户开始了新批次。
+    await scan(true, true);
   }else{
     S.rows = [];
     renderRows();
@@ -1548,7 +1694,9 @@ async function doExecute(){
     await rescanAfterWrite();
     const bad = !r.ok || !r.done || (r.failed && r.failed.length)
       || (r.skipped && r.skipped.length) || !!r.warning;
-    toast(msg, bad ? 'err' : 'ok');
+    // modified: 明确告诉用户下一批怎么加——这是实际使用里最容易卡住的一步。
+    toast(msg + (r.done ? '；要改下一批，直接点「选择文件 / 粘贴路径 / 拖动路径」，清单会自动换新' : ''),
+          bad ? 'err' : 'ok');
   }catch(e){
     toast('执行失败：' + e.message, 'err');
   }
@@ -1783,18 +1931,7 @@ async function handlePaste(e){
   const paths = parsePaths(text);
   if(!paths.length) return;             // 不是路径就当普通粘贴
   e.preventDefault();
-  try{
-    const r = await api('/api/add-paths', {sid: S.sid, paths});
-    if(handleStale(r)) return;
-    if(!r.ok) return toast(r.error || '添加失败', 'err');
-    S.sid = r.sid || S.sid;
-    S.root = r.root || S.root;
-    if(S.root && !$('path').value) $('path').value = S.root;
-    await preview();
-    let msg = '已加入 ' + r.added + ' 项';
-    if(r.errors && r.errors.length) msg += '，' + r.errors.length + ' 项失败：' + r.errors[0];
-    toast(msg, r.added ? 'ok' : 'err');
-  }catch(e){ toast('粘贴添加失败：' + e.message, 'err'); }
+  await addPathsSmart(paths);           // modified: 与「粘贴路径」按钮同一套逻辑
 }
 
 async function handleDrop(e){
