@@ -1047,7 +1047,12 @@ async function pickFiles(){
     let msg = '已加入 ' + r.count + ' 项';
     if(r.errors && r.errors.length) msg += '，' + r.errors.length + ' 项失败：' + r.errors[0];
     toast(msg, r.count ? 'ok' : 'err');
-  }catch(e){ toast('选择文件失败：' + e.message, 'err'); }
+  }catch(e){
+    // 服务没重启时新接口还不存在，别丢一句 HTTP 404 让用户猜。
+    toast(/404/.test(e.message)
+          ? '本地服务还是旧版：请在服务台「停止」再「启动」一次，然后刷新本页'
+          : '选择文件失败：' + e.message, 'err');
+  }
 }
 
 async function pastePath(){
@@ -1086,7 +1091,11 @@ async function openBridge(){
     if(!r.ok) return toast(r.error || '无法打开拖放助手', 'err');
     toast(r.already ? '拖放助手已经开着，把文件拖进那个小窗口即可'
                     : '拖放助手已打开：把文件拖进小窗口，这里会自动刷新', 'ok');
-  }catch(e){ toast('无法打开拖放助手：' + e.message, 'err'); }
+  }catch(e){
+    toast(/404/.test(e.message)
+          ? '本地服务还是旧版：请在服务台「停止」再「启动」一次，然后刷新本页'
+          : '无法打开拖放助手：' + e.message, 'err');
+  }
 }
 
 /* ---------------- 扫描 / 预览 ---------------- */
