@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-中文文件批量改名器 —— 本地服务入口
+名符其实 —— 本地服务入口（中文文件名批量规范化）
 
 零依赖：只用 Python 标准库，不需要 pip install 任何东西。
 启动：双击「启动.bat」或执行  python app.py
@@ -974,7 +974,7 @@ def main():
             _INSTANCE_LOCK.close()
         return 1
     print('=' * 56)
-    print('  中文文件批量改名器  已启动')
+    print('  名符其实  已启动')
     print('  地址：%s' % url)
     print('  关闭本窗口即退出')
     print('=' * 56)

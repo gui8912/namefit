@@ -55,7 +55,7 @@ _SWP_NOSIZE = 0x0001  # modified
 _SWP_NOMOVE = 0x0002  # modified
 _SWP_NOACTIVATE = 0x0010  # modified: 重复置顶时不能反复抢焦点
 _DLG_TITLE_FOLDER = '选择要批量改名的文件夹'  # modified
-_DLG_TITLE_FILES = '选择要加入改名器的文件（可多选）'  # modified
+_DLG_TITLE_FILES = '选择要加入名符其实的文件（可多选）'  # modified
 _DLG_TITLE_LEGACY = '浏览文件夹'  # modified
 
 
@@ -142,12 +142,12 @@ def push_paths(raw_paths):
         return False, '没有可用的路径'
     port, ping = find_server()
     if not port:
-        return False, '没找到改名器服务，请先在服务台启动'
+        return False, '没找到名符其实服务，请先在服务台启动'
     # 旧版服务(<=1.2.2)的 /api/ping 没有 bridge_rev，也不会给 sid；
     # 硬 POST 会被会话校验拒掉，抛「清单已被另一个页面更新」这种误导性错误。
     # 直接前置说清楚：重启一次服务即可，别让用户去猜。
     if (ping or {}).get('bridge_rev') is None:
-        return False, ('改名器服务还是旧版，请重启到 1.2.3 再拖放'
+        return False, ('名符其实服务还是旧版，请重启到 1.2.6 再拖放'
                        '（服务台：停止 → 启动；或重开 启动.bat）')
 
     # 授权：文件取其父目录，目录取自身。系统目录由服务端拒绝，这里不重复判断。
@@ -648,7 +648,7 @@ def drop_window():
         return 1
 
     hwnd = _user32.CreateWindowExW(
-        WS_EX_TOPMOST, cls_name, '改名器 · 拖放助手',
+        WS_EX_TOPMOST, cls_name, '名符其实 · 拖放助手',
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         180, 160, 470, 250, None, None, hinst, None)
     if not hwnd:
@@ -674,7 +674,7 @@ def drop_window():
         (btn_files, btn_folder, ctypes.get_last_error()))  # modified
     _status_hwnd[0] = _user32.CreateWindowExW(  # modified
         0, 'Static',  # modified
-        '也可以点上面按钮直接选，选完自动加入改名器列表\n'  # modified
+        '也可以点上面按钮直接选，选完自动加入名符其实列表\n'  # modified
         '（下次打开会默认停在本次选过的文件夹）',  # modified
         WS_CHILD | WS_VISIBLE | SS_CENTER,  # modified
         16, 106, 422, 76, hwnd, None, hinst, None)  # modified

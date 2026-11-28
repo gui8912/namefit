@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-title 中文文件批量改名器
+title 名符其实
 chcp 65001 >nul
 python app.py
 if errorlevel 1 (

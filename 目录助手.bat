@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-title 中文文件批量改名器 - 拖放助手
+title 名符其实 - 拖放助手
 chcp 65001 >nul
 where pythonw.exe >nul 2>&1
 if errorlevel 1 (

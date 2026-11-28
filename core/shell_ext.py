@@ -19,7 +19,7 @@ import sys
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.path.join(BASE, 'launcher.py')
 
-APP_NAME = '中文文件批量改名器'
+APP_NAME = '名符其实'
 KEY_DIR = r'Software\Classes\Directory\shell\RenameToolCN'
 KEY_BG = r'Software\Classes\Directory\Background\shell\RenameToolCN'
 KEY_FILE = r'Software\Classes\*\shell\RenameToolCN'
