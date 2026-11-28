@@ -285,10 +285,12 @@ assert.strictEqual(
          '无存档时从全关开始');
   assert.strictEqual(run('S.enabled.t2s'), false, '默认 ON 的繁转简也必须关掉');
 
-  // modified: 会话级开关显式归零，避免浏览器刷新自行恢复表单状态。
-  assert.strictEqual(fakeEl('recursive').checked, false);
-  assert.strictEqual(fakeEl('includeDirs').checked, false);
-  assert.strictEqual(fakeEl('autoDedupe').checked, false);
+  // modified: 无存档时扫描选项用新基线：含子目录 / 扩展名小写 / 冲突加序号默认勾，
+  // modified: 包含文件夹默认不勾。必须显式写一遍，不能被浏览器自动恢复的旧表单值带偏。
+  assert.strictEqual(fakeEl('recursive').checked, true, '含子目录默认打勾');
+  assert.strictEqual(fakeEl('includeDirs').checked, false, '包含文件夹默认不勾');
+  assert.strictEqual(fakeEl('autoDedupe').checked, true, '冲突自动加序号默认打勾');
+  assert.strictEqual(fakeEl('lowerExt').checked, true, '扩展名小写默认打勾');
 
   // modified: 记住上次勾选 —— 改两条规则 + 一个参数，写盘后模拟刷新恢复。
   run('clearTimeout(_uiSaveTimer); S.persistReady = true;');
@@ -305,6 +307,21 @@ assert.strictEqual(
   assert.strictEqual(run('S.enabled.t2s'), false, '没勾的仍保持关闭');
   assert.strictEqual(run('S.params.cn_num.ordinal_single'), true, '规则参数也要一起记住');
 
+  // modified: 扫描选项也要记忆 —— 关掉含子目录、勾上包含文件夹，写盘后模拟刷新。
+  run(`clearTimeout(_uiSaveTimer);
+       $('recursive').checked = false; $('includeDirs').checked = true;
+       $('lowerExt').checked = false; $('autoDedupe').checked = false;
+       writeUiState();`);
+  assert(context.localStorage.getItem('rename-ui-state-v1').includes('"opts"'),
+         'localStorage 要带上扫描选项');
+  assert(context.document.cookie.includes('rename_opts='), '选项 cookie 也要写一份');
+  run(`applyScanOpts(defaultScanOpts()); S.persistReady = false;`);
+  await run('boot()');
+  assert.strictEqual(fakeEl('recursive').checked, false, '刷新后要记住含子目录被关掉');
+  assert.strictEqual(fakeEl('includeDirs').checked, true, '刷新后要记住包含文件夹被勾上');
+  assert.strictEqual(fakeEl('lowerExt').checked, false, '刷新后要记住扩展名小写被关掉');
+  assert.strictEqual(fakeEl('autoDedupe').checked, false, '刷新后要记住冲突加序号被关掉');
+
   // modified: 存档里的未知 rule id 不能混进界面（版本升级/降级）。
   const savedUi = JSON.parse(context.localStorage.getItem('rename-ui-state-v1'));
   savedUi.enabled.__obsolete_rule__ = true;
@@ -313,11 +330,13 @@ assert.strictEqual(
   await run('boot()');
   assert.strictEqual(run('S.enabled.__obsolete_rule__'), undefined, '未知规则 id 应被忽略');
 
-  // modified: 服务台换端口时 localStorage 读不到，cookie 里的开关要能兜底。
+  // modified: 服务台换端口时 localStorage 读不到，cookie 里的开关与选项都要兜底。
   context.localStorage._clear();
   run('S.enabled = allOffEnabled(); S.persistReady = false;');
   await run('boot()');
   assert.strictEqual(run('S.enabled.cn_num'), true, 'cookie 应跨端口兜底恢复开关');
+  assert.strictEqual(fakeEl('recursive').checked, false, '选项也要跨端口兜底恢复');
+  assert.strictEqual(fakeEl('includeDirs').checked, true, '选项也要跨端口兜底恢复');
 
   // modified: 两个存储都空时回到全关。
   context.document._clearCookies();
@@ -338,8 +357,16 @@ assert.strictEqual(
   context.fetch = async () => ({ok:true, json: async()=>({ok:true, words:['训练营','新版']})});
   await run('oneClickClean()');
   assert.strictEqual(run('S.enabled.noise'), true, '一键清理要开启清理库删词');
+  assert.strictEqual(fakeEl('btnClean').textContent, '✓ 已启用清理', '启用后按钮要显示状态');
   assert.strictEqual(run('_previewed'), true, '有目录时应当立即重算');
   assert(run('_toastMsg').includes('已按清理库清掉 2 个词'), '要报告清了几个词');
+
+  // modified: 再点一次就是关闭（卡片已隐藏，按钮自己当开关）。
+  run(`schedulePreview=()=>{}; _toastMsg='';`);
+  await run('oneClickClean()');
+  assert.strictEqual(run('S.enabled.noise'), false, '再点一次要关闭清理库删词');
+  assert(run('_toastMsg').includes('已关闭清理库删词'), '要提示已关闭');
+  assert.strictEqual(fakeEl('btnClean').textContent, '一键清理', '按钮文字要跟着回到未启用');
 
   // modified: 空格 / 换行 / 逗号 / 顿号 / 分号都算分隔符，与后端一致。
   assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);

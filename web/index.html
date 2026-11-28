@@ -370,7 +370,7 @@ details.cfg .inner{padding:0 11px 11px}
       </div>
       <!-- modified: 一键清理 + 清理库入口，词数直接显示，不用翻规则卡片找 -->
       <div class="cleanbar">
-        <button class="btn primary sm" onclick="oneClickClean()"
+        <button class="btn primary sm" id="btnClean" onclick="oneClickClean()"
                 title="把清理库里的词从所有文件名里删掉，并收尾多余分隔符；不影响你已勾的其它规则">一键清理</button>
         <button class="btn ghost sm" onclick="openNoise()"
                 title="增删要清除的文字，关键词之间用空格分隔">清理库</button>
@@ -388,10 +388,11 @@ details.cfg .inner{padding:0 11px 11px}
     <section class="view">
       <!-- modified: 两行分组：设置+预览 / 筛选+列表；原列表行的「只改主名、生成预览、恢复规则计算」上移到第一行 -->
       <div class="toolbar settingsbar">
-        <label class="chk"><input type="checkbox" id="recursive" onchange="scan()"> 含子目录</label>
-        <label class="chk"><input type="checkbox" id="includeDirs"> 包含文件夹</label>
-        <label class="chk"><input type="checkbox" id="lowerExt" onchange="schedulePreview()"> 扩展名小写</label>
-        <label class="chk"><input type="checkbox" id="autoDedupe" onchange="schedulePreview()"> 冲突自动加序号</label>
+        <!-- modified: 默认勾选 + change 时写盘记忆，刷新后恢复上次选择 -->
+        <label class="chk"><input type="checkbox" id="recursive" onchange="scan(); saveUiState()"> 含子目录</label>
+        <label class="chk"><input type="checkbox" id="includeDirs" onchange="saveUiState()"> 包含文件夹</label>
+        <label class="chk"><input type="checkbox" id="lowerExt" onchange="schedulePreview(); saveUiState()"> 扩展名小写</label>
+        <label class="chk"><input type="checkbox" id="autoDedupe" onchange="schedulePreview(); saveUiState()"> 冲突自动加序号</label>
         <!-- modified: 从列表行上移，紧挨含子目录 -->
         <select id="target" class="sel" onchange="preview()" title="规则作用在哪一部分">
           <option value="name">只改主名</option>
@@ -596,7 +597,7 @@ details.cfg .inner{padding:0 11px 11px}
         oninput="updateNoiseHint()" placeholder="训练营 新版 第一部分 副本"></textarea>
       <p class="hintline" id="noiseHint"></p>
       <p class="hintline">
-        保存后会自动启用「清理库删词」并重算预览。英文词按<b>整词</b>匹配
+        保存后会自动启用清理并重算预览。英文词按<b>整词</b>匹配
         （<code>temp</code> 不会吃掉 <code>template</code>）；
         单字词（如「的」「一」）极易误伤正常文件名，加之前想清楚。
       </p>
@@ -811,9 +812,32 @@ function allOffEnabled(){  // modified
 // modified: 而 localStorage 按 origin 隔离，换端口就读不到；cookie 不区分端口。
 const UI_STATE_KEY = 'rename-ui-state-v1';  // modified
 const UI_COOKIE_KEY = 'rename_rules';  // modified
+// modified: 扫描选项单独存一个 cookie —— rename_rules 原本只放规则开关，
+// modified: 保持老格式不变，换端口（服务台动态端口）时也能兜底恢复选项。
+const UI_OPTS_COOKIE_KEY = 'rename_opts';  // modified
+const SCAN_OPT_KEYS = ['recursive', 'includeDirs', 'lowerExt', 'autoDedupe'];  // modified
 let _uiSaveTimer = null;  // modified
 
 const knownRuleIds = () => ((S.state && S.state.rules) || []).map(r => r.id);  // modified
+
+// modified: 无存档时的选项基线：含子目录 / 扩展名小写 / 冲突自动加序号默认打勾，
+// modified: 包含文件夹默认不勾（避免把整个目录树连同文件一起改名）。
+function defaultScanOpts(){  // modified
+  return {recursive: true, includeDirs: false, lowerExt: true, autoDedupe: true};  // modified
+}  // modified
+
+function readScanOpts(){  // modified
+  const o = defaultScanOpts();  // modified
+  for(const k of SCAN_OPT_KEYS) o[k] = !!$(k).checked;  // modified
+  return o;  // modified
+}  // modified
+
+function applyScanOpts(o){  // modified
+  if(!o) return;  // modified
+  for(const k of SCAN_OPT_KEYS){  // modified
+    if(Object.prototype.hasOwnProperty.call(o, k)) $(k).checked = !!o[k];  // modified
+  }  // modified
+}  // modified
 
 function loadUiState(){  // modified
   let raw = null;  // modified
@@ -824,17 +848,27 @@ function loadUiState(){  // modified
       if(d && d.enabled && typeof d.enabled === 'object') return d;  // modified
     }catch(e){}  // modified
   }  // modified
-  // modified: localStorage 为空（换端口 / 清过站点数据）时用 cookie 里的开关兜底
+  // modified: localStorage 为空（换端口 / 清过站点数据）时用 cookie 兜底
+  let enabled = null, opts = null;  // modified
   try{  // modified
     const part = String(document.cookie || '').split('; ')  // modified
       .find(x => x.startsWith(UI_COOKIE_KEY + '='));  // modified
     if(part){  // modified
-      const enabled = JSON.parse(  // modified
+      const v = JSON.parse(  // modified
         decodeURIComponent(part.slice(UI_COOKIE_KEY.length + 1)));  // modified
-      if(enabled && typeof enabled === 'object') return {enabled};  // modified
+      if(v && typeof v === 'object') enabled = v;  // modified
     }  // modified
   }catch(e){}  // modified
-  return null;  // modified
+  try{  // modified
+    const part = String(document.cookie || '').split('; ')  // modified
+      .find(x => x.startsWith(UI_OPTS_COOKIE_KEY + '='));  // modified
+    if(part){  // modified
+      const v = JSON.parse(  // modified
+        decodeURIComponent(part.slice(UI_OPTS_COOKIE_KEY.length + 1)));  // modified
+      if(v && typeof v === 'object') opts = v;  // modified
+    }  // modified
+  }catch(e){}  // modified
+  return (enabled || opts) ? {enabled, opts} : null;  // modified
 }  // modified
 
 function writeUiState(){  // modified
@@ -845,10 +879,14 @@ function writeUiState(){  // modified
     enabled[id] = !!S.enabled[id];  // modified
     if(S.params[id]) params[id] = S.params[id];  // modified
   }  // modified
+  const opts = readScanOpts();  // modified
   try{  // modified
-    localStorage.setItem(UI_STATE_KEY, JSON.stringify({enabled, params}));  // modified
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify({enabled, params, opts}));  // modified
     document.cookie = UI_COOKIE_KEY + '='  // modified
       + encodeURIComponent(JSON.stringify(enabled))  // modified
+      + '; path=/; max-age=31536000; SameSite=Lax';  // modified
+    document.cookie = UI_OPTS_COOKIE_KEY + '='  // modified
+      + encodeURIComponent(JSON.stringify(opts))  // modified
       + '; path=/; max-age=31536000; SameSite=Lax';  // modified
   }catch(e){ /* 隐私模式 / 禁用存储：只是下次不记得，不影响使用 */ }  // modified
 }  // modified
@@ -870,6 +908,7 @@ function applyUiState(saved){  // modified
     if(ids.indexOf(id) >= 0)  // modified
       S.params[id] = Object.assign(S.params[id] || {}, saved.params[id]);  // modified
   }  // modified
+  if(saved.opts) applyScanOpts(saved.opts);  // modified: 扫描选项跟着一起记忆
 }  // modified
 
 async function boot(){
@@ -881,13 +920,10 @@ async function boot(){
   }
   S.enabled = allOffEnabled();  // modified
   S.params = JSON.parse(JSON.stringify(S.state.default_params));
-  // modified: 浏览器刷新会自行恢复部分表单控件状态，显式归零会话级扫描开关；
-  // modified: 记住的是「规则」，扫描范围不跨刷新继承，避免意外递归扫全盘。
-  $('recursive').checked = false;  // modified
-  $('includeDirs').checked = false;  // modified
-  $('autoDedupe').checked = false;  // modified
-  $('lowerExt').checked = !!S.state.lower_ext;
-  applyUiState(loadUiState());  // modified: 有存档恢复上次勾选，没有则从全关开始
+  // modified: 先落默认值（含子目录/扩展名小写/冲突加序号默认勾），再让存档覆盖；
+  // modified: 浏览器刷新会自行恢复表单控件状态，必须显式写一遍以免读到旧值。
+  applyScanOpts(defaultScanOpts());  // modified
+  applyUiState(loadUiState());  // modified: 有存档恢复上次勾选与扫描选项，没有则用默认值
   renderRules();
   renderAuth();
   loadPresets();
@@ -902,6 +938,9 @@ function renderRules(){
   box.innerHTML = '';
   let lastGroup = '';
   for(const r of S.state.rules){
+    // modified: 「清理库删词」不再单列卡片 —— 上方「一键清理」按钮就是它的开关，
+    // modified: 引擎里的 noise 规则原样保留，删词照常执行，只是不在列表里重复出现。
+    if(r.id === 'noise') continue;
     if(r.group !== lastGroup){
       lastGroup = r.group;
       const g = document.createElement('div');
@@ -976,7 +1015,20 @@ function renderRules(){
       schedulePreview();
     });
   });
+  syncCleanButton();  // modified: 规则列表渲染后同步上方「一键清理」的开关样式
 }
+
+// modified: 「清理库删词」卡片已从列表隐藏，上方按钮同时承担开关与状态显示。
+function syncCleanButton(){  // modified
+  const b = $('btnClean');  // modified
+  if(!b) return;  // modified
+  const on = !!S.enabled.noise;  // modified
+  b.textContent = on ? '✓ 已启用清理' : '一键清理';  // modified
+  b.classList.toggle('primary', !on);  // modified
+  b.classList.toggle('ghost', on);  // modified
+  b.title = on ? '清理库删词已启用，点此关闭；词库可用右侧「清理库」编辑'  // modified
+               : '把清理库里的词从所有文件名里删掉，并收尾多余分隔符';  // modified
+}  // modified
 
 function resetRules(on){
   if(!ensureState()) return;
@@ -1801,6 +1853,7 @@ function loadPreset(){
   syncSortUI();  // modified: 列头箭头要跟着预设一起变
   $('target').value = p.target || 'name';
   renderRules();
+  saveUiState();  // modified: 方案里带的 lower_ext/auto_dedupe 也要跟着记忆
   schedulePreview();
   toast('已套用方案：' + name, 'ok');
 }
@@ -2041,9 +2094,18 @@ async function openNoise(){
   }catch(e){ toast('读取清理库失败：' + e.message, 'err'); }
 }
 
-// modified: 一键清理 = 开启「清理库删词」+ 立即重算；不清掉用户已勾的其它规则。
+// modified: 一键清理 = 上方唯一入口，点一下开、再点一下关；词库删词照常走引擎 noise 规则。
 async function oneClickClean(){  // modified
   if(!ensureState()) return;  // modified
+  // modified: 已启用时再点就是关闭，不必再去规则列表找开关（卡片已隐藏）
+  if(S.enabled.noise){  // modified
+    S.enabled.noise = false;  // modified
+    syncCleanButton();  // modified
+    saveUiState();  // modified: 记住关闭，刷新后不再自动清理
+    schedulePreview();  // modified: 把已算出的新名退回规则结果
+    toast('已关闭清理库删词', 'ok');  // modified
+    return;  // modified
+  }  // modified
   try{  // modified
     const r = await api('/api/noise');  // modified
     const words = (r && r.words) || [];  // modified
@@ -2054,7 +2116,7 @@ async function oneClickClean(){  // modified
       return;  // modified
     }  // modified
     S.enabled.noise = true;  // modified
-    renderRules();  // modified
+    syncCleanButton();  // modified
     saveUiState();  // modified: 记住这次开启，刷新后仍是开启
     if(!S.root){  // modified
       toast('已开启清理库（' + words.length + ' 个词），扫描目录后即可看到效果', 'ok');  // modified
