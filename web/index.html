@@ -136,7 +136,7 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
 .chk{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;cursor:pointer;user-select:none}
 .chk input{accent-color:var(--accent);cursor:pointer;margin:0}
 .spacer{flex:1}
-/* modified: 三行工具栏的分组竖线与名称筛选框 */
+/* modified: 两行工具栏：第一行含子目录/只改主名/预览，第二行筛选与列表操作合并 */
 .vsep{width:1px;height:16px;background:var(--line2);flex:0 0 auto;margin:0 2px}
 .kwbox{
   background:var(--panel);border:1px solid var(--line2);color:var(--fg);
@@ -144,23 +144,27 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
   font-family:inherit;
 }
 .kwbox:focus{border-color:var(--accent)}
-.listbar{background:var(--panel2);gap:4px;padding:6px 12px;flex-wrap:nowrap;overflow-x:auto}
-.listbar .btn{padding:5px 7px;font-size:11.5px}
-.listbar .sel{padding:4px 5px;font-size:11.5px;max-width:82px}
-.listbar .kwbox{width:112px;padding:5px 7px;font-size:11.5px}
-.listbar .vsep{margin:0 1px}
+/* modified: 第一行紧凑化，让「只改主名 + 生成预览 + 恢复规则计算」挤进同一行 */
+.settingsbar{gap:6px;padding:6px 12px}
+.settingsbar .btn{padding:5px 8px;font-size:11.5px}
+.settingsbar .sel{padding:4px 6px;font-size:11.5px}
+/* modified: 第二行承载原「扫描筛选 + 列表操作」，控件统一收紧 */
 .filterbar{
-  display:flex;align-items:center;gap:8px;padding:6px 12px;flex:0 0 auto;
+  display:flex;align-items:center;gap:5px;padding:6px 12px;flex:0 0 auto;
   border-bottom:1px solid var(--line);background:#10131a;flex-wrap:wrap;
 }
 .filterbar .flabel{font-size:12px;color:var(--fg);font-weight:600}
-.filterbar input{
+.filterbar input:not([type=checkbox]){
   background:var(--panel);border:1px solid var(--line2);color:var(--fg);
-  border-radius:5px;padding:4px 8px;outline:none;font-size:11.5px;width:230px;
+  border-radius:5px;padding:4px 8px;outline:none;font-size:11.5px;width:170px;
 }
 .filterbar input:focus{border-color:var(--accent)}
+.filterbar input.kwbox{width:112px}
+.filterbar .btn{padding:4px 8px;font-size:11.5px}
+.filterbar .sel{padding:4px 6px;font-size:11.5px;max-width:110px}
 .filterbar .fhint{font-size:11px;color:var(--dim)}
 .filterbar select.fsel{max-width:150px;padding:4px 6px;font-size:11.5px}
+.filterbar .vsep{margin:0 1px}
 .ftable{width:100%;border-collapse:collapse;font-size:12px}
 .ftable th{
   text-align:left;font-weight:600;color:var(--muted);font-size:11.5px;
@@ -382,12 +386,21 @@ details.cfg .inner{padding:0 11px 11px}
     </aside>
 
     <section class="view">
-      <!-- modified: 三行分组：设置 / 扫描筛选 / 列表操作，别再让按钮混在一起 -->
+      <!-- modified: 两行分组：设置+预览 / 筛选+列表；原列表行的「只改主名、生成预览、恢复规则计算」上移到第一行 -->
       <div class="toolbar settingsbar">
         <label class="chk"><input type="checkbox" id="recursive" onchange="scan()"> 含子目录</label>
         <label class="chk"><input type="checkbox" id="includeDirs"> 包含文件夹</label>
         <label class="chk"><input type="checkbox" id="lowerExt" onchange="schedulePreview()"> 扩展名小写</label>
         <label class="chk"><input type="checkbox" id="autoDedupe" onchange="schedulePreview()"> 冲突自动加序号</label>
+        <!-- modified: 从列表行上移，紧挨含子目录 -->
+        <select id="target" class="sel" onchange="preview()" title="规则作用在哪一部分">
+          <option value="name">只改主名</option>
+          <option value="ext">只改扩展名</option>
+          <option value="both">整名一起改</option>
+        </select>
+        <span class="vsep"></span>
+        <button class="btn" onclick="preview()">↻ 生成预览</button>
+        <button class="btn ghost" id="btnResetManual" onclick="resetManualNames()" disabled title="手工改过、对照表导入或 AI 写入的新名在重算预览时会保留；点这里清除并恢复规则计算结果">↺ 恢复规则计算</button>
         <span class="vsep"></span>
         <button class="btn ghost" onclick="showAuth()">目录授权</button>
         <button class="btn ghost" onclick="showShell()" title="把本工具加进资源管理器右键菜单">右键菜单</button>
@@ -396,8 +409,9 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn ghost" onclick="showJournals()">历史与回滚</button>
       </div>
 
+      <!-- modified: 原「扫描筛选」行与「列表操作」行合并为第二行 -->
       <div class="filterbar">
-        <span class="flabel">扫描筛选</span>
+        <span class="flabel">筛选</span>
         <!-- modified: 参照 Everything 的筛选器：按类型一键筛选 + 可管理清单 -->
         <select id="filterSel" class="sel fsel" onchange="applyFilter()"
                 title="按文件类型快速筛选；选中会写入「只包含」，有目录时立即重扫">
@@ -411,11 +425,8 @@ details.cfg .inner{padding:0 11px 11px}
         <input id="excludePat" placeholder="排除：~$*;*.tmp" spellcheck="false">
         <button class="btn sm ghost" onclick="scan()">应用并重扫</button>
         <span class="fhint">仅筛文件，目录不受影响；支持 * ?，分号隔开</span>
-      </div>
-
-      <div class="toolbar listbar">
-        <input id="kw" class="kwbox" placeholder="按名称筛选…" oninput="filterRows()">
         <span class="vsep"></span>
+        <input id="kw" class="kwbox" placeholder="按名称筛选…" oninput="filterRows()">
         <select id="sortBy" class="sel" onchange="sortChanged()" title="排序决定序号的先后顺序">
           <option value="name">按名称</option>
           <option value="mtime">按修改时间</option>
@@ -424,11 +435,6 @@ details.cfg .inner{padding:0 11px 11px}
           <option value="none">不排序</option>
         </select>
         <button class="btn ghost" id="sortDir" onclick="toggleSort()" title="切换升序/降序">↑</button>
-        <select id="target" class="sel" onchange="preview()" title="规则作用在哪一部分">
-          <option value="name">只改主名</option>
-          <option value="ext">只改扩展名</option>
-          <option value="both">整名一起改</option>
-        </select>
         <span class="vsep"></span>
         <button class="btn ghost" onclick="showImport()" title="粘贴或导入 原名→新名 对照表">导入对照表</button>
         <button class="btn ghost" onclick="exportList()" title="导出勾选条目的新旧名对照">导出清单</button>
@@ -439,9 +445,6 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="vsep"></span>
         <button class="btn ghost" onclick="showAll()" title="取消拖放形成的聚焦，显示整个目录">显示全部</button>
         <button class="btn ghost" onclick="clearList()" title="清空列表，重新来过">清空列表</button>
-        <span class="spacer"></span>
-        <button class="btn" onclick="preview()">↻ 生成预览</button>
-        <button class="btn ghost" id="btnResetManual" onclick="resetManualNames()" disabled title="手工改过、对照表导入或 AI 写入的新名在重算预览时会保留；点这里清除并恢复规则计算结果">↺ 恢复规则计算</button>
       </div>
 
       <div class="thead">
