@@ -357,6 +357,18 @@ class EngineSafetyTest(unittest.TestCase):
         self.assertIn('子目录', [i['name'] for i in items3])
         self.assertNotIn('年报.pdf', [i['name'] for i in items3])
 
+    def test_dir_only_lists_only_directories(self):  # modified
+        """筛选器「文件夹」：只列目录，且不影响默认扫描行为。"""  # modified
+        self.make('a.txt', 'x')  # modified
+        self.make('b.mp4', 'x')  # modified
+        os.makedirs(os.path.join(self.dir, '子目录'))  # modified
+        items, _ = engine.scan(self.dir, dir_only=True)  # modified
+        self.assertEqual([i['name'] for i in items], ['子目录'])  # modified
+        self.assertTrue(all(i['is_dir'] for i in items))  # modified
+        items2, _ = engine.scan(self.dir)  # modified
+        self.assertIn('a.txt', [i['name'] for i in items2])  # modified
+        self.assertNotIn('子目录', [i['name'] for i in items2])  # modified
+
     def test_duplicate_source_is_skipped(self):
         src = self.make('A.txt', 'A')
         res = engine.execute(self.dir, [

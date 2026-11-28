@@ -464,7 +464,8 @@ class Api:
             return {'ok': False, 'error': 'root 必须是字符串'}
         root = (payload.get('root') or '').strip().strip('"')
         recursive = bool(payload.get('recursive'))
-        include_dirs = bool(payload.get('include_dirs'))
+        dir_only = bool(payload.get('dir_only'))          # modified
+        include_dirs = bool(payload.get('include_dirs')) or dir_only  # modified
         if not isinstance(payload.get('keyword', ''), str):
             return {'ok': False, 'error': 'keyword 必须是字符串'}
         keyword = (payload.get('keyword') or '').strip()
@@ -478,7 +479,7 @@ class Api:
             return {'ok': False, 'error': why, 'need_auth': '尚未授权' in why}
 
         items, truncated = engine.scan(root, recursive, include_dirs, keyword,
-                                       include, exclude)
+                                       include, exclude, dir_only)  # modified
         with _LOCK:
             _SESSION['root'] = os.path.abspath(root)
             _SESSION['items'] = items

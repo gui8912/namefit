@@ -147,6 +147,19 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
 }
 .filterbar input:focus{border-color:var(--accent)}
 .filterbar .fhint{font-size:11px;color:var(--dim)}
+.filterbar select.fsel{max-width:150px;padding:4px 6px;font-size:11.5px}
+.ftable{width:100%;border-collapse:collapse;font-size:12px}
+.ftable th{
+  text-align:left;font-weight:600;color:var(--muted);font-size:11.5px;
+  padding:5px 6px;border-bottom:1px solid var(--line2);white-space:nowrap;
+}
+.ftable td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.ftable input:not([type=checkbox]){
+  width:100%;background:var(--panel2);border:1px solid var(--line2);color:var(--fg);
+  border-radius:5px;padding:4px 7px;outline:none;font-size:11.5px;font-family:inherit;
+}
+.ftable input:not([type=checkbox]):focus{border-color:var(--accent)}
+.ftable input:disabled{opacity:.55}
 
 .tbl{flex:1;overflow:auto;min-height:0}
 .thead,.row{
@@ -384,7 +397,15 @@ details.cfg .inner{padding:0 11px 11px}
 
       <div class="filterbar">
         <span class="flabel">扫描筛选</span>
-        <input id="includePat" placeholder="只包含：*.pdf;*.docx（留空=全部）" spellcheck="false">
+        <!-- modified: 参照 Everything 的筛选器：按类型一键筛选 + 可管理清单 -->
+        <select id="filterSel" class="sel fsel" onchange="applyFilter()"
+                title="按文件类型快速筛选；选中会写入「只包含」，有目录时立即重扫">
+          <option value="">筛选器：所有</option>
+        </select>
+        <button class="btn sm ghost" onclick="openFilters()"
+                title="管理筛选器的名称、扩展名与宏">管理</button>
+        <input id="includePat" placeholder="只包含：*.pdf;*.docx（留空=全部）" spellcheck="false"
+               oninput="filterChangedManually()">
         <input id="excludePat" placeholder="排除：~$*;*.tmp" spellcheck="false">
         <button class="btn sm ghost" onclick="scan()">应用并重扫</button>
         <span class="fhint">仅筛文件，目录不受影响；支持 * ?，分号隔开</span>
@@ -522,6 +543,43 @@ details.cfg .inner{padding:0 11px 11px}
       <div style="flex:1"></div>
       <button class="btn ghost" onclick="closeMask('maskNoise')">取消</button>
       <button class="btn primary" onclick="saveNoise()">保存清理库</button>
+    </div>
+  </div>
+</div>
+
+<!-- 管理筛选器 -->
+<div class="mask" id="maskFilters">
+  <div class="modal" style="width:min(780px,95vw)">
+    <h3>管理筛选器</h3>
+    <div class="body">
+      <div style="margin-bottom:9px">
+        每个筛选器是一组扩展名；选中后写入「只包含」并按类型重扫。
+        「搜索内容」用<b>分号</b>分隔，写成 <code>*.mp4;*.mkv</code>，留空表示不限。
+        勾上「只看文件夹」则忽略扩展名、只列目录（等同 Everything 的 <code>folder:</code>）。
+      </div>
+      <table class="ftable">
+        <thead>
+          <tr>
+            <th style="width:104px">名称</th>
+            <th>搜索内容（扩展名）</th>
+            <th style="width:72px">宏</th>
+            <th style="width:80px">只看文件夹</th>
+            <th style="width:42px"></th>
+          </tr>
+        </thead>
+        <tbody id="filtersBody"></tbody>
+      </table>
+      <p class="hintline" style="margin-top:8px">
+        「所有」固定保留、不能删除或改名；删除某个筛选器只影响下拉，不动磁盘文件。
+        保存后存在这台电脑的浏览器里（localStorage），不写服务端文件。
+      </p>
+    </div>
+    <div class="foot">
+      <button class="btn ghost" onclick="resetFilters()">恢复默认</button>
+      <button class="btn ghost" onclick="addFilter()">＋ 新增</button>
+      <div style="flex:1"></div>
+      <button class="btn ghost" onclick="closeMask('maskFilters')">取消</button>
+      <button class="btn primary" onclick="saveFilters()">保存</button>
     </div>
   </div>
 </div>
@@ -764,6 +822,7 @@ async function boot(){
   renderAuth();
   loadPresets();
   refreshNoiseCount();  // modified: 「清理库」按钮旁直接显示词数
+  renderFilterSelect('');  // modified: 填充筛选器下拉
   syncSortUI();  // modified: 初始化列头排序箭头
   S.persistReady = true;  // modified: 读完才允许回写，防止空状态覆盖旧存档
 }
@@ -951,7 +1010,9 @@ async function scan(silent){
     const r = await api('/api/scan', {
       root, recursive: $('recursive').checked, include_dirs: $('includeDirs').checked,
       keyword: '', include: $('includePat') ? $('includePat').value : '',
-      exclude: $('excludePat') ? $('excludePat').value : ''
+      exclude: $('excludePat') ? $('excludePat').value : '',
+      // modified: 选中「文件夹」筛选器时只列目录（Everything 的 folder: 同义）
+      dir_only: !!(currentFilter() && currentFilter().dirOnly)
     });
     if(seq !== S.scanSeq) return;
     if(!r.ok){
@@ -1795,6 +1856,169 @@ async function restoreNoise(){
     if(S.root) await preview();
   }catch(e){ toast('恢复清理库失败：' + e.message, 'err'); }
 }
+
+/* ---------------- 筛选器（参照 Everything 的分类） ---------------- */
+const FILTER_KEY = 'rename-filters-v1';  // modified
+
+// modified: 内置分类；扩展名取常用集合，用户可在「管理」里增删改
+const DEFAULT_FILTERS = [  // modified
+  {name:'所有', include:'', macro:'', dirOnly:false},
+  {name:'音频', macro:'audio', dirOnly:false, include:
+    '*.aac;*.ac3;*.aif;*.aiff;*.amr;*.ape;*.au;*.cda;*.dts;*.flac;*.m4a;*.m4b;*.mka;*.mp3;*.ogg;*.opus;*.wav;*.wma;*.wv'},
+  {name:'压缩文件', macro:'zip', dirOnly:false, include:
+    '*.7z;*.ace;*.arj;*.bz2;*.cab;*.gz;*.gzip;*.jar;*.rar;*.tar;*.tbz;*.tgz;*.xz;*.zip;*.zipx'},
+  {name:'文档', macro:'doc', dirOnly:false, include:
+    '*.csv;*.doc;*.docm;*.docx;*.dot;*.dotm;*.dotx;*.epub;*.md;*.odt;*.pdf;*.ppt;*.pptm;*.pptx;*.pps;*.ppsx;*.rtf;*.txt;*.wps;*.xls;*.xlsm;*.xlsx'},
+  {name:'可执行文件', macro:'exe', dirOnly:false, include:
+    '*.bat;*.cmd;*.com;*.exe;*.msi;*.msp;*.msu;*.ps1;*.scr;*.vbs'},
+  {name:'文件夹', macro:'dir', dirOnly:true, include:''},
+  {name:'图片', macro:'image', dirOnly:false, include:
+    '*.ani;*.apng;*.avif;*.bmp;*.cur;*.dds;*.gif;*.heic;*.heif;*.ico;*.jfif;*.jpe;*.jpeg;*.jpg;*.jxl;*.png;*.psd;*.svg;*.tif;*.tiff;*.webp'},
+  {name:'视频', macro:'video', dirOnly:false, include:
+    '*.3g2;*.3gp;*.asf;*.avi;*.divx;*.f4v;*.flv;*.m2ts;*.m4v;*.mkv;*.mov;*.mp4;*.mpeg;*.mpg;*.mts;*.rm;*.rmvb;*.ts;*.vob;*.webm;*.wmv'},
+];  // modified
+
+let _filters = null;  // modified
+
+function normalizeFilters(list){  // modified
+  const out = [], seen = new Set();  // modified
+  for(const f of (Array.isArray(list) ? list : [])){  // modified
+    if(!f) continue;  // modified
+    const name = String(f.name || '').trim().slice(0, 40);  // modified
+    if(!name || seen.has(name)) continue;  // modified
+    seen.add(name);  // modified
+    out.push({  // modified
+      name,  // modified
+      include: String(f.include || '').trim(),  // modified
+      macro: String(f.macro || '').trim(),  // modified
+      dirOnly: !!f.dirOnly,  // modified
+    });  // modified
+  }  // modified
+  if(!seen.has('所有')) out.unshift({name:'所有', include:'', macro:'', dirOnly:false});  // modified
+  return out;  // modified
+}  // modified
+
+function getFilters(){  // modified
+  if(_filters) return _filters;  // modified
+  try{  // modified
+    const raw = localStorage.getItem(FILTER_KEY);  // modified
+    if(raw) _filters = normalizeFilters(JSON.parse(raw));  // modified
+  }catch(e){}  // modified
+  if(!_filters) _filters = normalizeFilters(DEFAULT_FILTERS);  // modified
+  return _filters;  // modified
+}  // modified
+
+function renderFilterSelect(keep){  // modified
+  const sel = $('filterSel');  // modified
+  if(!sel) return;  // modified
+  const cur = keep === undefined ? sel.value : keep;  // modified
+  sel.innerHTML = '';  // modified
+  for(const f of getFilters()){  // modified
+    const o = document.createElement('option');  // modified
+    o.value = f.name; o.textContent = f.name;  // modified
+    sel.appendChild(o);  // modified
+  }  // modified
+  sel.value = getFilters().some(f => f.name === cur) ? cur : '';  // modified
+}  // modified
+
+function currentFilter(){  // modified
+  const sel = $('filterSel');  // modified
+  return getFilters().find(f => f.name === (sel ? sel.value : '')) || null;  // modified
+}  // modified
+
+function applyFilter(){  // modified
+  const f = currentFilter();  // modified
+  if(!f) return;  // modified
+  $('includePat').value = f.include || '';  // modified
+  if(f.dirOnly) $('includeDirs').checked = true;  // modified
+  if(S.root) scan();  // modified
+  else toast('已选择「' + f.name + '」，扫描目录后生效', 'ok');  // modified
+}  // modified
+
+function filterChangedManually(){  // modified
+  // 手动改了「只包含」就不再假装还是某个筛选器
+  const sel = $('filterSel');  // modified
+  if(sel && sel.value) sel.value = '';  // modified
+}  // modified
+
+function renderFilterRows(list){  // modified
+  const tb = $('filtersBody');  // modified
+  tb.innerHTML = '';  // modified
+  list.forEach((f, i) => {  // modified
+    const tr = document.createElement('tr');  // modified
+    const fixed = f.name === '所有';  // modified
+    tr.innerHTML =  // modified
+      `<td><input data-i="${i}" data-k="name" value="${esc(f.name)}" ${fixed ? 'disabled' : ''} maxlength="40"></td>
+      <td><input data-i="${i}" data-k="include" value="${esc(f.include)}" placeholder="*.mp4;*.mkv（留空=不限）"></td>
+      <td><input data-i="${i}" data-k="macro" value="${esc(f.macro)}" placeholder="video"></td>
+      <td style="text-align:center"><input type="checkbox" data-i="${i}" data-k="dirOnly" ${f.dirOnly ? 'checked' : ''}></td>
+      <td>${fixed ? '' : `<button class="btn sm ghost" data-del="${i}" title="删除这一行">删</button>`}</td>`;
+    tb.appendChild(tr);  // modified
+  });  // modified
+  tb.querySelectorAll('[data-del]').forEach(b => {  // modified
+    b.addEventListener('click', () => {  // modified
+      const next = readFilterRows();  // modified
+      next.splice(+b.dataset.del, 1);  // modified
+      renderFilterRows(next);  // modified
+    });  // modified
+  });  // modified
+}  // modified
+
+function readFilterRows(){  // modified
+  return [...$('filtersBody').querySelectorAll('tr')].map(tr => {  // modified
+    const val = k => {  // modified
+      const el = tr.querySelector(`[data-k="${k}"]`);  // modified
+      return el ? el.value : '';  // modified
+    };  // modified
+    const box = tr.querySelector('[data-k="dirOnly"]');  // modified
+    return {  // modified
+      name: val('name').trim(),  // modified
+      include: val('include').trim(),  // modified
+      macro: val('macro').trim(),  // modified
+      dirOnly: !!(box && box.checked),  // modified
+    };  // modified
+  });  // modified
+}  // modified
+
+function openFilters(){  // modified
+  renderFilterRows(JSON.parse(JSON.stringify(getFilters())));  // modified
+  openMask('maskFilters');  // modified
+}  // modified
+
+function addFilter(){  // modified
+  const list = readFilterRows();  // modified
+  list.push({name: '新筛选器', include: '', macro: '', dirOnly: false});  // modified
+  renderFilterRows(list);  // modified
+  const rows = $('filtersBody').querySelectorAll('tr');  // modified
+  const last = rows[rows.length - 1];  // modified
+  const inp = last && last.querySelector('[data-k="name"]');  // modified
+  if(inp){ inp.focus(); if(inp.select) inp.select(); }  // modified
+}  // modified
+
+function saveFilters(){  // modified
+  const raw = readFilterRows();  // modified
+  const names = new Set();  // modified
+  for(const f of raw){  // modified
+    if(!f.name) return toast('名称不能为空', 'err');  // modified
+    if(names.has(f.name)) return toast('名称重复：' + f.name, 'err');  // modified
+    names.add(f.name);  // modified
+  }  // modified
+  const list = normalizeFilters(raw);  // modified
+  _filters = list;  // modified
+  try{ localStorage.setItem(FILTER_KEY, JSON.stringify(list)); }catch(e){}  // modified
+  renderFilterSelect('');  // modified
+  closeMask('maskFilters');  // modified
+  toast('筛选器已保存（' + list.length + ' 个）', 'ok');  // modified
+}  // modified
+
+function resetFilters(){  // modified
+  if(!confirm('恢复为内置默认筛选器？你的自定义项会被覆盖。')) return;  // modified
+  _filters = normalizeFilters(DEFAULT_FILTERS);  // modified
+  try{ localStorage.removeItem(FILTER_KEY); }catch(e){}  // modified
+  renderFilterRows(JSON.parse(JSON.stringify(_filters)));  // modified
+  renderFilterSelect('');  // modified
+  toast('已恢复默认筛选器', 'ok');  // modified
+}  // modified
 
 /* ---------------- 排序 / 导出 / 导入 ---------------- */
 // 手工 / 导入 / AI 写入的新名在重算预览时会保留，这里提供显式的一键清除入口。

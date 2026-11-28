@@ -251,12 +251,15 @@ def name_matches_filters(name, include='', exclude=''):
     return True
 
 
-def scan(root, recursive=False, include_dirs=False, keyword='', include='', exclude=''):
+def scan(root, recursive=False, include_dirs=False, keyword='', include='', exclude='',
+         dir_only=False):
     cfg = load_config()
     limit = int(cfg.get('max_scan', 5000))
     out = []
     truncated = False
 
+    if dir_only:                       # modified: 只看文件夹时目录必须进清单
+        include_dirs = True
     if not os.path.isdir(root):
         raise ValueError('目录不存在')
 
@@ -264,6 +267,8 @@ def scan(root, recursive=False, include_dirs=False, keyword='', include='', excl
         nonlocal truncated
         # 先过滤再计数，否则前 limit 个都不匹配时会把名额耗光
         if keyword and keyword.lower() not in name.lower():
+            return True
+        if dir_only and not is_dir:    # modified: 与 Everything 的 folder: 同义
             return True
         if is_dir and not include_dirs:
             return True

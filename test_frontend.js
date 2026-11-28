@@ -343,6 +343,32 @@ assert.strictEqual(
   assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);
   assert.strictEqual(run("wordsFromText('   ').length"), 0);
 
+  // modified: 筛选器（参照 Everything）：默认分类齐全、按类型填「只包含」。
+  assert(run('DEFAULT_FILTERS.length') >= 8, '至少 8 个内置筛选器');
+  assert.strictEqual(
+    run("DEFAULT_FILTERS.some(f => f.name === '视频' && f.include.includes('*.mp4'))"), true);
+  assert.strictEqual(
+    run("DEFAULT_FILTERS.find(f => f.name === '文件夹').dirOnly"), true);
+  assert.strictEqual(
+    run("normalizeFilters([{name:'A'},{name:'A'},{name:''}]).filter(f=>f.name==='A').length"), 1,
+    '同名筛选器只保留一个');
+  assert.strictEqual(
+    run("normalizeFilters([]).some(f => f.name === '所有')"), true,
+    '始终保留「所有」');
+
+  run(`_filters = normalizeFilters(DEFAULT_FILTERS); renderFilterSelect('');
+       S.root=''; toast=(m,k)=>{ _toastMsg=m; }; _toastMsg='';`);
+  fakeEl('filterSel').value = '视频';
+  run('applyFilter()');
+  assert(fakeEl('includePat').value.includes('*.mp4'), '选视频应把 mp4 写入只包含');
+  assert(run('_toastMsg').includes('视频'), '未扫描时应提示已选择');
+  run('filterChangedManually()');
+  assert.strictEqual(fakeEl('filterSel').value, '', '手动改只包含后下拉应回到所有');
+  fakeEl('filterSel').value = '文件夹';
+  run('applyFilter()');
+  assert.strictEqual(fakeEl('includePat').value, '', '文件夹筛选器不应写扩展名');
+  assert.strictEqual(fakeEl('includeDirs').checked, true, '文件夹筛选器要勾包含文件夹');
+
   // modified: 套用「局部映射」的旧方案时，不能从默认组合里带出没写的规则。
   run(`S.state = {default_enabled:{a:true,b:true,c:true}, default_params:{},
     rules:[{id:'a'},{id:'b'},{id:'c'}]};
