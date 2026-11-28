@@ -368,6 +368,23 @@ assert.strictEqual(
   assert(run('_toastMsg').includes('已关闭清理库删词'), '要提示已关闭');
   assert.strictEqual(fakeEl('btnClean').textContent, '一键清理', '按钮文字要跟着回到未启用');
 
+  // modified: 查找替换历史 —— 最近 10 条、去重、最新在前；纯空格也要留（删空格用法）。
+  context.localStorage.removeItem('rename-text-history-v1');
+  run(`pushTextHistory('regex:pattern','副本'); pushTextHistory('regex:pattern','训练营');
+       pushTextHistory('regex:pattern','副本'); pushTextHistory('regex:repl','');
+       pushTextHistory('regex:pattern',' ');`);
+  assert.deepStrictEqual(Array.from(run("getTextHistory('regex:pattern')")),
+                         [' ', '副本', '训练营'], '去重后移到最前 + 保留纯空格');
+  assert.strictEqual(run("getTextHistory('regex:repl').length"), 0, '空串不该记');
+  assert.strictEqual(run("historyKey('regex','repl')"), 'regex:repl');
+  assert.strictEqual(run("historyKey('cn_num','pattern')"), null, '其它规则不记历史');
+  run(`for(let i=0;i<15;i++) pushTextHistory('regex:pattern','词'+i);`);
+  assert.strictEqual(run("getTextHistory('regex:pattern').length"), 10, '最多 10 条');
+  assert.strictEqual(run("getTextHistory('regex:pattern')[0]"), '词14', '第 11 条应挤掉最老的');
+  assert(run("historyDatalist('regex:pattern')").includes('value="词14"'),
+         'datalist 要带上历史项');
+  context.localStorage.removeItem('rename-text-history-v1');
+
   // modified: 空格 / 换行 / 逗号 / 顿号 / 分号都算分隔符，与后端一致。
   assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);
   assert.strictEqual(run("wordsFromText('   ').length"), 0);

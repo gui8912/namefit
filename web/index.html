@@ -125,6 +125,12 @@ aside{
 }
 .prow input[type=number]{max-width:76px}
 .prow input:focus,.prow select:focus{border-color:var(--accent)}
+/* modified: 查找替换的历史下拉箭头，窄按钮贴着输入框右侧 */
+.histbtn{
+  background:var(--panel2);border:1px solid var(--line2);color:var(--muted);
+  border-radius:4px;padding:2px 5px;font-size:11px;line-height:1.2;flex:0 0 auto;
+}
+.histbtn:hover{color:var(--fg);border-color:var(--accent)}
 
 /* ---------- 右侧 ---------- */
 section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
@@ -911,6 +917,54 @@ function applyUiState(saved){  // modified
   if(saved.opts) applyScanOpts(saved.opts);  // modified: 扫描选项跟着一起记忆
 }  // modified
 
+/* ---------------- 查找替换：最近 10 次输入 ---------------- */
+// modified: 只记 regex 规则里的「查找 / 替换为」两个框，不碰其它规则参数。
+// modified: 存 localStorage（换端口读不到也只是少历史，不影响当前输入）。
+const TEXT_HISTORY_KEY = 'rename-text-history-v1';  // modified
+const TEXT_HISTORY_MAX = 10;  // modified
+
+function historyKey(rid, key){  // modified
+  return (rid === 'regex' && (key === 'pattern' || key === 'repl')) ? rid + ':' + key : null;  // modified
+}  // modified
+
+function loadTextHistories(){  // modified
+  try{  // modified
+    const d = JSON.parse(localStorage.getItem(TEXT_HISTORY_KEY) || '{}');  // modified
+    return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {};  // modified
+  }catch(e){ return {}; }  // modified
+}  // modified
+
+function getTextHistory(hk){  // modified
+  const v = loadTextHistories()[hk];  // modified
+  return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length).slice(0, TEXT_HISTORY_MAX) : [];  // modified
+}  // modified
+
+// modified: 新值插到最前、去重、最多 10 条；纯空格要保留（删空格用法）。
+function pushTextHistory(hk, value){  // modified
+  if(!hk || typeof value !== 'string' || !value.length) return;  // modified
+  const d = loadTextHistories();  // modified
+  const list = getTextHistory(hk).filter(x => x !== value);  // modified
+  d[hk] = [value].concat(list).slice(0, TEXT_HISTORY_MAX);  // modified
+  try{ localStorage.setItem(TEXT_HISTORY_KEY, JSON.stringify(d)); }catch(e){}  // modified
+}  // modified
+
+// modified: 渲染 datalist 选项；带 list 属性的 input 原生支持下拉点选。
+function historyDatalist(hk){  // modified
+  const opts = getTextHistory(hk).map(x => `<option value="${esc(x)}"></option>`).join('');  // modified
+  return `<datalist id="dl-${esc(hk)}">${opts}</datalist>`;  // modified
+}  // modified
+
+// modified: 输入落定后写入历史，并刷新当前 datalist，不必刷新页面就能再次调用。
+function rememberTextInput(inp){  // modified
+  const rid = inp.dataset.r, key = inp.dataset.k;  // modified
+  const hk = historyKey(rid, key);  // modified
+  if(!hk) return;  // modified
+  pushTextHistory(hk, inp.value);  // modified
+  const dl = document.getElementById('dl-' + hk);  // modified
+  if(dl) dl.innerHTML = getTextHistory(hk)  // modified
+    .map(x => `<option value="${esc(x)}"></option>`).join('');  // modified
+}  // modified
+
 async function boot(){
   try{
     S.state = await api('/api/state');
@@ -975,7 +1029,14 @@ function renderRules(){
           field = `<input type="number" data-r="${r.id}" data-k="${p.key}" value="${esc(v ?? '')}"
                    min="${p.min ?? ''}" max="${p.max ?? ''}">`;
         }else{
-          field = `<input type="text" data-r="${r.id}" data-k="${p.key}" value="${esc(v ?? '')}">`;
+          // modified: 查找 / 替换为框带历史下拉，点右侧 ▾ 可列出最近 10 次输入
+          const hk = historyKey(r.id, p.key);  // modified
+          const iid = 'hi-' + esc(hk);  // modified
+          const listAttr = hk ? ` list="dl-${esc(hk)}"` : '';  // modified
+          const arrow = hk ? `<button type="button" class="histbtn" data-hist="${esc(iid)}" `  // modified
+            + `title="最近 10 次输入，点选即可填回">▾</button>` : '';  // modified
+          field = `<input type="text" id="${iid}" data-r="${r.id}" data-k="${p.key}" value="${esc(v ?? '')}"${listAttr}>${arrow}`;  // modified
+          if(hk) field += historyDatalist(hk);  // modified
         }
         phtml += `<div class="prow"><label>${esc(p.label)}</label>${field}</div>`;
       }
@@ -1012,7 +1073,20 @@ function renderRules(){
       if(e.target.type === 'number') v = parseInt(v || '0', 10);
       S.params[rid] = S.params[rid] || {};
       S.params[rid][key] = v;
+      if(e.target.type === 'text') rememberTextInput(e.target);  // modified: 失焦/回车时记入历史
       schedulePreview();
+    });
+  });
+  // modified: ▾ 按钮主动展开 datalist（Chrome/Edge 的 showPicker），老浏览器退化为聚焦
+  box.querySelectorAll('[data-hist]').forEach(b => {
+    b.addEventListener('click', e => {
+      e.preventDefault();  // modified: 别让按钮抢走输入框的焦点
+      const input = document.getElementById(b.dataset.hist);  // modified: 按钮直接指向输入框 id
+      if(!input) return;  // modified
+      input.focus();  // modified
+      if(typeof input.showPicker === 'function'){  // modified
+        try{ input.showPicker(); }catch(err){}  // modified
+      }
     });
   });
   syncCleanButton();  // modified: 规则列表渲染后同步上方「一键清理」的开关样式
