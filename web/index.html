@@ -73,6 +73,8 @@ aside{
 .rules{overflow-y:auto;flex:1;padding:6px 0 14px}
 
 .presetbar{display:flex;gap:5px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center}
+.cleanbar{display:flex;gap:5px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center}
+.cleanbar .hintline{margin:0 0 0 auto;font-size:11px;white-space:nowrap}
 .presel{
   flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line2);
   color:var(--fg);padding:4px 6px;border-radius:5px;font-size:11.5px;outline:none;cursor:pointer;
@@ -324,6 +326,14 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn sm" onclick="savePreset()" title="把当前规则组合存成方案">存</button>
         <button class="btn sm ghost" onclick="delPreset()" title="删除当前方案">删</button>
       </div>
+      <!-- modified: 一键清理 + 清理库入口，词数直接显示，不用翻规则卡片找 -->
+      <div class="cleanbar">
+        <button class="btn primary sm" onclick="oneClickClean()"
+                title="把清理库里的词从所有文件名里删掉，并收尾多余分隔符；不影响你已勾的其它规则">一键清理</button>
+        <button class="btn ghost sm" onclick="openNoise()"
+                title="增删要清除的文字，关键词之间用空格分隔">清理库</button>
+        <span id="cleanCount" class="hintline">清理库</span>
+      </div>
       <!-- modified: 默认全关要给一句可发现性说明，否则看起来像规则列表坏了 -->
       <div class="hintline" style="margin:0;padding:6px 12px 0">规则会自动记住上次勾选；首次使用或清空浏览器数据后为全关。点「全关」可清空，或从「规则方案」一键套用。</div>
       <div class="rules" id="rules"></div>
@@ -489,28 +499,29 @@ details.cfg .inner{padding:0 11px 11px}
   </div>
 </div>
 
-<!-- 噪声词库 -->
+<!-- 清理库 -->
 <div class="mask" id="maskNoise">
   <div class="modal" style="width:min(640px,94vw)">
-    <h3>噪声词库</h3>
+    <h3>清理库</h3>
     <div class="body">
       <div style="margin-bottom:9px">
-        用<b>空格</b>分隔（换行、逗号也认）。<b>凡是进库的词一律从文件名里清除。</b>
-        可以直接从别处复制一整串粘进来。
+        这里列出的文字，会从文件名里<b>整段删掉</b>。关键词之间用<b>空格</b>分隔
+        （换行、逗号、顿号、分号也认），可以随时加新的，也可以整串粘进来。
       </div>
       <textarea id="noiseText" class="ai-ins" style="min-height:200px" spellcheck="false"
-        placeholder="副本 拷贝 最终版 新建 "></textarea>
+        oninput="updateNoiseHint()" placeholder="训练营 新版 第一部分 副本"></textarea>
       <p class="hintline" id="noiseHint"></p>
       <p class="hintline">
-        提示：英文词按<b>整词</b>匹配，所以 <code>temp</code> 不会把 <code>template</code> 里的 temp 吃掉。
+        保存后会自动启用「清理库删词」并重算预览。英文词按<b>整词</b>匹配
+        （<code>temp</code> 不会吃掉 <code>template</code>）；
         单字词（如「的」「一」）极易误伤正常文件名，加之前想清楚。
       </p>
     </div>
     <div class="foot">
-      <button class="btn ghost" onclick="restoreNoise()">恢复默认</button>
+      <button class="btn ghost" onclick="restoreNoise()">恢复内置默认</button>
       <div style="flex:1"></div>
       <button class="btn ghost" onclick="closeMask('maskNoise')">取消</button>
-      <button class="btn primary" onclick="saveNoise()">保存并重算</button>
+      <button class="btn primary" onclick="saveNoise()">保存清理库</button>
     </div>
   </div>
 </div>
@@ -752,6 +763,7 @@ async function boot(){
   renderRules();
   renderAuth();
   loadPresets();
+  refreshNoiseCount();  // modified: 「清理库」按钮旁直接显示词数
   syncSortUI();  // modified: 初始化列头排序箭头
   S.persistReady = true;  // modified: 读完才允许回写，防止空状态覆盖旧存档
 }
@@ -1690,28 +1702,82 @@ async function clearList(){
   }catch(e){ toast('清空失败：' + e.message, 'err'); }
 }
 
-/* ---------------- 噪声词库 ---------------- */
+/* ---------------- 清理库 / 一键清理 ---------------- */
+// modified: 与后端 noise_save 的分隔规则保持一致（空格、换行、逗号、顿号、分号）
+const SPLIT_WORDS = /[\s,，、;；]+/;  // modified
+
+function wordsFromText(text){  // modified
+  return String(text || '').split(SPLIT_WORDS).filter(Boolean);  // modified
+}  // modified
+
+function updateNoiseHint(){  // modified
+  const n = wordsFromText($('noiseText').value).length;  // modified
+  $('noiseHint').textContent = '当前共 ' + n + ' 个词（保存后立即生效并重算预览）。';  // modified
+}  // modified
+
+function setCleanCount(n){  // modified
+  const el = $('cleanCount');  // modified
+  if(el) el.textContent = n ? n + ' 个词' : '库为空';  // modified
+}  // modified
+
+async function refreshNoiseCount(){  // modified
+  try{  // modified
+    const r = await api('/api/noise');  // modified
+    setCleanCount(((r && r.words) || []).length);  // modified
+  }catch(e){ /* 服务暂时不可达，保留原显示 */ }  // modified
+}  // modified
+
 async function openNoise(){
   try{
     const r = await api('/api/noise');
     const w = r.words || [];
     $('noiseText').value = w.join(' ');
-    $('noiseHint').textContent = '当前共 ' + w.length + ' 个词。';
+    setCleanCount(w.length);  // modified
+    updateNoiseHint();  // modified
     openMask('maskNoise');
-  }catch(e){ toast('读取词库失败：' + e.message, 'err'); }
+  }catch(e){ toast('读取清理库失败：' + e.message, 'err'); }
 }
+
+// modified: 一键清理 = 开启「清理库删词」+ 立即重算；不清掉用户已勾的其它规则。
+async function oneClickClean(){  // modified
+  if(!ensureState()) return;  // modified
+  try{  // modified
+    const r = await api('/api/noise');  // modified
+    const words = (r && r.words) || [];  // modified
+    setCleanCount(words.length);  // modified
+    if(!words.length){  // modified
+      toast('清理库还是空的，先加几个要去掉的关键词', 'err');  // modified
+      openNoise();  // modified
+      return;  // modified
+    }  // modified
+    S.enabled.noise = true;  // modified
+    renderRules();  // modified
+    saveUiState();  // modified: 记住这次开启，刷新后仍是开启
+    if(!S.root){  // modified
+      toast('已开启清理库（' + words.length + ' 个词），扫描目录后即可看到效果', 'ok');  // modified
+      return;  // modified
+    }  // modified
+    await preview();  // modified
+    toast('已按清理库清掉 ' + words.length + ' 个词，核对无误再执行改名', 'ok');  // modified
+  }catch(e){ toast('一键清理失败：' + e.message, 'err'); }  // modified
+}  // modified
 
 async function saveNoise(){
   try{
     const r = await api('/api/noise', {text: $('noiseText').value});
     if(!r.ok){ toast(r.error || '保存失败', 'err'); return; }
     closeMask('maskNoise');
-    toast('已保存 ' + r.count + ' 个噪声词', 'ok');
+    // modified: 保存了词就顺手启用，否则用户看不到任何变化
+    S.enabled.noise = true;  // modified
+    renderRules();  // modified
+    saveUiState();  // modified
+    setCleanCount(r.count || 0);  // modified
+    toast('清理库已保存 ' + r.count + ' 个词', 'ok');  // modified
     if(r.risky && r.risky.length){
       setTimeout(() => toast('注意：单字词「' + r.risky.join(' ') + '」可能误伤正常名字', 'err'), 300);
     }
     if(S.root) await preview();
-  }catch(e){ toast('保存词库失败：' + e.message, 'err'); }
+  }catch(e){ toast('保存清理库失败：' + e.message, 'err'); }
 }
 
 async function restoreNoise(){
@@ -1720,10 +1786,14 @@ async function restoreNoise(){
     const r = await api('/api/noise', {restore: true});
     if(!r.ok) return toast(r.error || '恢复失败', 'err');
     $('noiseText').value = (r.words || []).join(' ');
-    $('noiseHint').textContent = '当前共 ' + (r.words || []).length + ' 个词。';
-    toast('已恢复默认', 'ok');
+    setCleanCount((r.words || []).length);  // modified
+    updateNoiseHint();  // modified
+    S.enabled.noise = true;  // modified
+    renderRules();  // modified
+    saveUiState();  // modified
+    toast('已恢复内置默认', 'ok');
     if(S.root) await preview();
-  }catch(e){ toast('恢复词库失败：' + e.message, 'err'); }
+  }catch(e){ toast('恢复清理库失败：' + e.message, 'err'); }
 }
 
 /* ---------------- 排序 / 导出 / 导入 ---------------- */

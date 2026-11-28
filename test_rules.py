@@ -178,5 +178,37 @@ class RegexSpaceTest(unittest.TestCase):  # modified
                              {'pattern': '', 'repl': 'X'}), 'A B')  # modified
 
 
+class CleanLibTest(unittest.TestCase):  # modified
+    """一键清理：删词后残留分隔符要收尾，整名都是词时保护原文件名。"""  # modified
+
+    def setUp(self):  # modified
+        import tempfile  # modified
+        self.tmp = tempfile.mkdtemp()  # modified
+        self._old = rules.NOISE_FILE  # modified
+        rules.NOISE_FILE = os.path.join(self.tmp, 'noise.txt')  # modified
+        rules.save_noise_words(['副本', '最终版', '训练营'])  # modified
+        rules._NOISE_RE_CACHE.clear()  # modified
+
+    def tearDown(self):  # modified
+        import shutil  # modified
+        rules.NOISE_FILE = self._old  # modified
+        rules._NOISE_RE_CACHE.clear()  # modified
+        shutil.rmtree(self.tmp, ignore_errors=True)  # modified
+
+    def test_residue_separators_collapse(self):  # modified
+        self.assertEqual(one('noise', '报告__副本__'), '报告')  # modified
+        self.assertEqual(one('noise', '报告 - 副本 - 最终版'), '报告')  # modified
+
+    def test_untouched_name_kept(self):  # modified
+        self.assertEqual(one('noise', '模板A_B_C'), '模板A_B_C')  # modified
+
+    def test_all_words_stripped_falls_back(self):  # modified
+        self.assertEqual(one('noise', '副本'), '副本')  # modified
+
+    def test_words_dedupe(self):  # modified
+        got = rules.save_noise_words(['副本', '副本', 'Copy', 'copy', '  '])  # modified
+        self.assertEqual(got, ['副本', 'Copy'])  # modified
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

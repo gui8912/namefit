@@ -316,9 +316,21 @@ def load_noise_words():
 
 
 def save_noise_words(words):
-    """存成一行一个，避免超长行不好读。"""
+    """存成一行一个，避免超长行不好读；重复词按首次出现去重。"""
     os.makedirs(os.path.dirname(NOISE_FILE), exist_ok=True)
-    clean = [w.strip() for w in words if w and w.strip()]
+    clean = []
+    seen = set()                       # modified: 重复粘贴同一批词不该堆成多行
+    for w in words:
+        if not w:
+            continue
+        w = w.strip()
+        if not w:
+            continue
+        key = w.lower()                # modified: temp / TEMP 在 IGNORECASE 下等价
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append(w)
     with open(NOISE_FILE, 'w', encoding='utf-8') as f:
         f.write('\n'.join(clean) + '\n')
     return clean
@@ -358,12 +370,21 @@ def get_noise_regex():
 # 复制产生的 (1) (2) _1 后缀
 _COPY_SUFFIX_RE = re.compile(r'[\s_\-]*\((\d{1,2})\)\s*$|[\s_\-]+副本\s*$|[\s_\-]+copy\s*$', re.I)
 
+# 删词后残留的连续分隔符（`报告__副本__` -> `报告____`、`A - 副本 - B` -> `A -  - B`）。
+# 只在真的删过东西时才收，避免影响没命中词库的文件名。
+_RESIDUE_SEP_RE = re.compile(r'(?:\s*[-_·.・]\s*){2,}')
+_RESIDUE_EDGE_RE = re.compile(r'^[\s\-_·.・]+|[\s\-_·.・]+$')
+
 
 def _strip_noise(stem):
     rx = get_noise_regex()
     s = rx.sub('', stem) if rx else stem
     s = _COPY_SUFFIX_RE.sub('', s)
+    removed = s != stem
     s = re.sub(r'\s{2,}', ' ', s)
+    if removed:                        # modified: 一键清理要干净，别留 `- -` / `__`
+        s = _RESIDUE_SEP_RE.sub('-', s)  # modified
+        s = _RESIDUE_EDGE_RE.sub('', s)  # modified
     return s.strip(' _-')
 
 
@@ -608,10 +629,10 @@ RULES = [
         ], 'fn': _r_regex,
     },
     {
-        'id': 'noise', 'name': '去除无意义噪声词',
+        'id': 'noise', 'name': '清理库删词',  # modified: 用户语言，入口同名
         'group': '清洗', 'default': True,
-        'desc': '删掉「副本/新建/最终版/copy/(1)」等复制残留',
-        'action': {'type': 'edit_noise', 'label': '编辑词库'},
+        'desc': '把清理库里的词整段删掉，词库可随时编辑',  # modified
+        'action': {'type': 'edit_noise', 'label': '清理库'},  # modified
         'params': [], 'fn': _r_noise,
     },
     {

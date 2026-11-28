@@ -324,6 +324,25 @@ assert.strictEqual(
   assert(run('Object.values(S.enabled).every(v => v === false)'),
          '清空浏览器数据后从全关开始');
 
+  // modified: 一键清理：库为空要引导去编辑，有词要开启「清理库删词」并重算。
+  run(`renderRules=()=>{}; saveUiState=()=>{}; preview=async()=>{ _previewed=true; };
+       toast=(m,k)=>{ _toastMsg=m; };
+       S.enabled.noise=false; S.root='D:'; _toastMsg=''; _previewed=false;`);
+  context.fetch = async () => ({ok:true, json: async()=>({ok:true, words:[]})});
+  await run('oneClickClean()');
+  assert(run('_toastMsg').includes('清理库还是空的'), '空库应提示先加词');
+  assert.strictEqual(run('S.enabled.noise'), false, '空库不该开启规则');
+
+  context.fetch = async () => ({ok:true, json: async()=>({ok:true, words:['训练营','新版']})});
+  await run('oneClickClean()');
+  assert.strictEqual(run('S.enabled.noise'), true, '一键清理要开启清理库删词');
+  assert.strictEqual(run('_previewed'), true, '有目录时应当立即重算');
+  assert(run('_toastMsg').includes('已按清理库清掉 2 个词'), '要报告清了几个词');
+
+  // modified: 空格 / 换行 / 逗号 / 顿号 / 分号都算分隔符，与后端一致。
+  assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);
+  assert.strictEqual(run("wordsFromText('   ').length"), 0);
+
   // modified: 套用「局部映射」的旧方案时，不能从默认组合里带出没写的规则。
   run(`S.state = {default_enabled:{a:true,b:true,c:true}, default_params:{},
     rules:[{id:'a'},{id:'b'},{id:'c'}]};
