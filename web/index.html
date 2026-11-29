@@ -33,6 +33,8 @@ header{
 .brand .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
 .brand b{font-size:13.5px;letter-spacing:.3px;font-weight:600}
 .brand span{color:var(--dim);font-size:11px}
+/* modified: 版本号取自后端 /api/state，拉取后一眼能看出是哪一版 */
+.brand .ver{font-size:10px;font-weight:400;margin-left:5px;letter-spacing:0}
 
 .pathbox{flex:1;display:flex;gap:6px;min-width:0}
 .pathbox input{
@@ -391,7 +393,7 @@ details.cfg .inner{padding:0 11px 11px}
     <div class="brand">
       <div class="dot"></div>
       <div>
-        <b>名符其实</b><br>
+        <b>名符其实</b><span class="ver" id="appVer"></span><br>
         <span>先预览 · 再确认 · 可回滚</span>
       </div>
     </div>
@@ -1110,6 +1112,9 @@ async function boot(){
     return;
   }
   S.enabled = allOffEnabled();  // modified
+  // modified: 顶栏显示版本，便于确认拉取到的是哪一版（值由后端 core.__version__ 下发）
+  const verEl = $('appVer');
+  if(verEl && S.state.version) verEl.textContent = 'v' + S.state.version;
   S.params = JSON.parse(JSON.stringify(S.state.default_params));
   // modified: 先落默认值（含子目录/扩展名小写/冲突加序号默认勾），再让存档覆盖；
   // modified: 浏览器刷新会自行恢复表单控件状态，必须显式写一遍以免读到旧值。

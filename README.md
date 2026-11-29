@@ -1,4 +1,4 @@
-# 名符其实（1.2.8）
+# 名符其实（1.3.0）
 
 Windows 本地工具。针对中文文件名的批量规范化：中文数字转阿拉伯数字、繁简与异体字统一、
 符号清洗、日期重排、可选的 AI 语义改名。**先预览、再确认、可回滚**。
@@ -13,12 +13,13 @@ Windows 本地工具。针对中文文件名的批量规范化：中文数字转
 仓库是私有的，笔记本上需要先登录有权限的 GitHub 账号：
 
 ```bat
-git clone https://github.com/gui8912/cn-file-renamer.git
-cd cn-file-renamer
+git clone https://github.com/gui8912/namefit.git
+cd namefit
 ```
 
 然后双击 **`启动.bat`**，或执行 `python app.py`。**不需要 pip install 任何包。**
 首次运行会在 `data/` 下自动生成配置，仓库不会带上个人目录授权或 API Key。
+版本与历次变更见 `CHANGELOG.md`。
 
 ## 启动
 
