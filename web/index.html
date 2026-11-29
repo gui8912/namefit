@@ -173,11 +173,24 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
 .settingsbar{gap:6px;padding:6px 12px}
 .settingsbar .btn{padding:5px 8px;font-size:11.5px}
 .settingsbar .sel{padding:4px 6px;font-size:11.5px}
-/* modified: 第二行承载原「扫描筛选 + 列表操作」，控件统一收紧 */
+/* modified: 第二行承载原「扫描筛选 + 列表操作」，控件统一收紧。
+   改 nowrap + 横向滚动：宽屏一行放下，窄屏滚动也不丢按钮（原 wrap 会把末尾按钮挤出可视区）。*/
 .filterbar{
   display:flex;align-items:center;gap:5px;padding:6px 12px;flex:0 0 auto;
-  border-bottom:1px solid var(--line);background:#10131a;flex-wrap:wrap;
+  border-bottom:1px solid var(--line);background:#10131a;flex-wrap:nowrap;overflow-x:auto;
 }
+.filterbar::-webkit-scrollbar{height:6px}
+.filterbar::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+/* modified: 对照/导出 下拉（fixed 定位，避免被 filterbar 的横向滚动裁掉） */
+.menubtn{position:relative;flex:0 0 auto}
+.menubtn summary{list-style:none;padding:4px 8px;font-size:11.5px;cursor:pointer}
+.menubtn summary::-webkit-details-marker{display:none}
+.menu-pop{
+  position:fixed;z-index:80;display:flex;flex-direction:column;gap:2px;
+  background:var(--panel);border:1px solid var(--line2);border-radius:7px;
+  padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.5);
+}
+.menu-pop .btn{text-align:left;white-space:nowrap;background:transparent}
 .filterbar .flabel{font-size:12px;color:var(--fg);font-weight:600}
 .filterbar input:not([type=checkbox]){
   background:var(--panel);border:1px solid var(--line2);color:var(--fg);
@@ -249,6 +262,18 @@ section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;
   color:var(--dim);font-size:10.5px;line-height:14px;height:14px;margin-top:1px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:5px;
 }
+.note-slot{min-width:0}
+/* modified: R2 改动片段高亮：删除红划线、新增绿底，行高与 .note 一致 */
+.note.diff{color:var(--muted);font-family:Consolas,"Microsoft YaHei UI",monospace}
+.note.diff del{
+  color:#ff9b9b;text-decoration:line-through;background:rgba(255,107,107,.12);
+  border-radius:2px;padding:0 1px;
+}
+.note.diff ins{
+  color:#7fe3b0;text-decoration:none;background:rgba(62,207,142,.16);
+  border-radius:2px;padding:0 1px;
+}
+.note.diff .dm{color:var(--dim)}
 
 footer{
   display:flex;align-items:center;gap:12px;padding:9px 14px;
@@ -454,8 +479,8 @@ details.cfg .inner{padding:0 11px 11px}
         <input id="includePat" placeholder="只包含：*.pdf;*.docx（留空=全部）" spellcheck="false"
                oninput="filterChangedManually()">
         <input id="excludePat" placeholder="排除：~$*;*.tmp" spellcheck="false">
-        <button class="btn sm ghost" onclick="scan()">应用并重扫</button>
-        <span class="fhint">仅筛文件，目录不受影响；支持 * ?，分号隔开</span>
+        <button class="btn sm ghost" onclick="scan()"
+                title="仅筛文件，目录不受影响；支持 * ? 通配符，分号隔开">应用并重扫</button>
         <span class="vsep"></span>
         <input id="kw" class="kwbox" placeholder="按名称筛选…" oninput="filterRows()">
         <select id="sortBy" class="sel" onchange="sortChanged()" title="排序决定序号的先后顺序">
@@ -467,8 +492,16 @@ details.cfg .inner{padding:0 11px 11px}
         </select>
         <button class="btn ghost" id="sortDir" onclick="toggleSort()" title="切换升序/降序">↑</button>
         <span class="vsep"></span>
-        <button class="btn ghost" onclick="showImport()" title="粘贴或导入 原名→新名 对照表">导入对照表</button>
-        <button class="btn ghost" onclick="exportList()" title="导出勾选条目的新旧名对照">导出清单</button>
+        <!-- modified: 导入/导出三个操作合成一个下拉，省出第二行空间 -->
+        <details class="menubtn" ontoggle="positionMenu(this)">
+          <summary class="btn ghost">对照/导出 ▾</summary>
+          <div class="menu-pop">
+            <button class="btn ghost" onclick="this.closest('details').open=false;showImport()">导入对照表</button>
+            <button class="btn ghost" onclick="this.closest('details').open=false;exportList()">导出清单（CSV）</button>
+            <button class="btn ghost" onclick="this.closest('details').open=false;exportScripts()"
+                    title="导出 PowerShell 改名脚本 + 撤销脚本；只留痕，不自动执行">导出脚本（PS1）</button>
+          </div>
+        </details>
         <span class="vsep"></span>
         <button class="btn ghost" onclick="checkAll(true)">全选</button>
         <button class="btn ghost" onclick="checkAll(false)">全不选</button>
@@ -1697,26 +1730,83 @@ function rowTag(status){
     : '<span class="tag iv">非法</span>';
 }
 
+/* modified: R2 预览改动片段高亮 —— 字符级 LCS 求差异，只显示变化区及少量上下文 */
+function diffSpans(oldS, newS){
+  const a = String(oldS || ''), b = String(newS || '');
+  const n = a.length, m = b.length;
+  // 超长名字退化为「整段替换」，避免 255x255 的 DP 拖慢 5000 行预览
+  if(n * m > 40000) return [{t:'del', s:a}, {t:'add', s:b}];
+  const dp = Array.from({length:n + 1}, () => new Uint16Array(m + 1));
+  for(let i = n - 1; i >= 0; i--)
+    for(let j = m - 1; j >= 0; j--)
+      dp[i][j] = a[i] === b[j] ? dp[i+1][j+1] + 1 : Math.max(dp[i+1][j], dp[i][j+1]);
+  const ops = [];
+  let i = 0, j = 0;
+  while(i < n && j < m){
+    if(a[i] === b[j]){ ops.push({t:'eq', s:a[i]}); i++; j++; }
+    else if(dp[i+1][j] >= dp[i][j+1]){ ops.push({t:'del', s:a[i]}); i++; }
+    else { ops.push({t:'add', s:b[j]}); j++; }
+  }
+  while(i < n){ ops.push({t:'del', s:a[i++]}); }
+  while(j < m){ ops.push({t:'add', s:b[j++]}); }
+  return ops;
+}
+
+// modified: 合并相邻同类片段，并把长串压成「…片段…」，避免铺满整行
+function diffHtml(oldS, newS){
+  const ops = diffSpans(oldS, newS);
+  const hasChange = ops.some(o => o.t !== 'eq');
+  if(!hasChange) return '';
+  // 取第一个差异到最后一个差异，前后各留 2 个相同字符做上下文
+  let first = ops.findIndex(o => o.t !== 'eq');
+  let last = ops.length - 1;
+  while(last > first && ops[last].t === 'eq') last--;
+  first = Math.max(0, first - 2);
+  last = Math.min(ops.length - 1, last + 2);
+  const parts = [];
+  for(const o of ops.slice(first, last + 1)){
+    const txt = esc(o.s);
+    if(o.t === 'del') parts.push('<del>' + txt + '</del>');
+    else if(o.t === 'add') parts.push('<ins>' + txt + '</ins>');
+    else parts.push('<span>' + txt + '</span>');
+  }
+  return (first > 0 ? '<span class="dm">…</span>' : '')
+       + parts.join('')
+       + (last < ops.length - 1 ? '<span class="dm">…</span>' : '');
+}
+
+// modified: note 行优先显示改动片段（删除红划线 / 新增绿底），没有差异时显示原因
+function noteHtml(r){
+  // modified: NFC 编码差异肉眼看不到，逐字 diff 只会碎成「…a…b…」，改回显示原因说明
+  const onlyNfc = String(r.old_name).normalize('NFC') === String(r.new_name).normalize('NFC');
+  const d = onlyNfc ? '' : diffHtml(r.old_name, r.new_name);
+  if(d) return '<div class="note diff" title="改动片段：红色划线=删除，绿色=新增">'
+            + d + '</div>';
+  const noteText = [r.reason, (r.notes || []).join(' · ')].filter(Boolean).join(' · ');
+  return noteText ? `<div class="note" title="${esc(noteText)}">${esc(noteText)}</div>` : '';
+}
+
+// modified: R3 统一的「进入新名编辑」入口：聚焦 + 全选，用户可直接打字覆盖
+function focusEdit(inp){
+  if(!inp || inp.disabled) return false;
+  inp.focus();
+  try{ inp.select(); }catch(e){}
+  return true;
+}
+
 function paintRow(el, r){
   el.className = 'row ' + r.status + (r.selected ? ' sel' : '');
   const cb = el.querySelector('.c-chk input[data-id]');
   cb.checked = !!r.selected;
   cb.disabled = r.status !== 'ok';
   el.querySelector('.c-st').innerHTML = rowTag(r.status);
+  // modified: R2 note 行改为「改动片段高亮」，与 renderRows 共用同一生成器
   const noteText = [r.reason, (r.notes || []).join(' · ')].filter(Boolean).join(' · ');
   const input = el.querySelector('[data-edit]');
   input.title = noteText;
-  let note = el.querySelector('.note');
-  if(noteText && !note){
-    note = document.createElement('div');
-    note.className = 'note';
-    input.insertAdjacentElement('afterend', note);
-  }
-  if(note){
-    note.textContent = noteText;
-    note.title = noteText;
-    if(!noteText) note.remove();
-  }
+  const html = noteHtml(r);
+  const box = el.querySelector('.note-slot');
+  if(box) box.innerHTML = html;
 }
 
 function refreshRenderedRows(){
@@ -1728,9 +1818,13 @@ function refreshRenderedRows(){
 }
 
 function rowVisible(r){
-  const kw = $('kw').value.trim().toLowerCase();
-  return !kw || String(r.old_name).toLowerCase().includes(kw)
-    || String(r.new_name).toLowerCase().includes(kw);
+  // modified: NFC 匹配 —— NFD 文件名（组合重音符）与用户敲的 NFC 关键词视觉相同
+  // 却码位不同，两边归一后再比。只用于显示筛选，不改真实文件名。
+  const kw = $('kw').value.trim().normalize('NFC').toLowerCase();
+  if(!kw) return true;
+  const oldN = String(r.old_name).normalize('NFC').toLowerCase();
+  const newN = String(r.new_name).normalize('NFC').toLowerCase();
+  return oldN.includes(kw) || newN.includes(kw);
 }
 
 function syncHeaderCheckbox(){
@@ -1770,7 +1864,7 @@ function renderRows(){
       <div class="c-arw">→</div>
       <div class="c-new">
         <input type="text" value="${esc(r.new_name)}" data-edit="${r.id}" spellcheck="false" title="${esc(noteText)}">
-        ${noteText ? `<div class="note" title="${esc(noteText)}">${esc(noteText)}</div>` : ''}
+        <div class="note-slot">${noteHtml(r)}</div>
       </div>
       <div class="c-st">${rowTag(r.status)}</div>`;
     frag.appendChild(div);
@@ -1799,6 +1893,15 @@ function renderRows(){
       revalidateRows(new Set([row]));
       refreshRenderedRows();
       updateStatFromRows();
+    });
+  });
+
+  // modified: R3 双击整行 = 聚焦新名输入框并全选，配合已有的「输入即复验」
+  tbl.querySelectorAll('.row').forEach(rowEl => {
+    rowEl.addEventListener('dblclick', e => {
+      if(e.target.closest('input, button, select')) return;
+      const inp = rowEl.querySelector('[data-edit]');
+      if(inp && !inp.disabled){ e.preventDefault(); focusEdit(inp); }
     });
   });
 
@@ -2670,6 +2773,73 @@ function formatLocalDateTime(d){
     + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
 
+/* modified: R5 导出 PowerShell 改名/撤销脚本 —— 只留痕、不自动执行。
+   路径用单引号包裹并把 ' 翻倍（PowerShell 单引号串的唯一转义），
+   避免 $、`、" 等被解释。脚本带 BOM，PowerShell 5.1 才能正确读中文。 */
+function psStr(s){
+  return "'" + String(s ?? '').replace(/'/g, "''") + "'";
+}
+
+function exportScripts(){
+  const rows = S.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name);
+  if(!rows.length) return toast('没有勾选任何可改条目', 'err');
+  const stamp = formatLocalDateTime(new Date()).replace(/[^\d]/g, '').slice(0, 14);
+  const dirOf = r => r.dir || '';
+  const pathOf = (r, name) => dirOf(r)
+    ? (dirOf(r).replace(/[\\/]+$/, '').replace(/\//g, '\\') + '\\' + name) : name;
+  // 通用脚本生成：tmp 存完整路径，-NewName 用 Split-Path -Leaf 取文件名
+  const makeScript = (header, srcOf, dstOf, tmpPrefix, doneMsg) => {
+    const out = [
+      '# 名符其实 · ' + header + '（生成于 ' + formatLocalDateTime(new Date()) + '）',
+      '# 只留痕，不会自动执行。执行前请自行核对；$ErrorActionPreference=Stop 会在出错处停下。',
+      '$ErrorActionPreference = "Stop"',
+      '$steps = @('
+    ];
+    rows.forEach((r, i) => {
+      out.push('  @{ src = ' + psStr(pathOf(r, srcOf(r)))
+             + '; tmp = ' + psStr(pathOf(r, '__namefit_' + tmpPrefix + '_' + stamp + '_' + i + '__' + (r.ext || '')))
+             + '; dst = ' + psStr(pathOf(r, dstOf(r))) + ' }');
+    });
+    out.push(')');
+    out.push('foreach ($s in $steps) { Rename-Item -LiteralPath $s.src -NewName (Split-Path -Leaf $s.tmp) }');
+    out.push('foreach ($s in $steps) { Rename-Item -LiteralPath $s.tmp -NewName (Split-Path -Leaf $s.dst) }');
+    out.push('Write-Host ("' + doneMsg + '" + $steps.Count + " 项")');
+    return out.join('\r\n');
+  };
+  // 改名脚本：先改临时名再改目标名，与引擎两阶段一致，避免互换/链式覆盖
+  const fwd = makeScript('改名脚本', r => r.old_name, r => r.new_name,
+                         'go', '完成 ');
+  // 撤销脚本：反向两阶段，从 new_name 回到 old_name
+  const rev = makeScript('撤销脚本', r => r.new_name, r => r.old_name,
+                         'undo', '已撤销 ');
+
+  downloadText('改名脚本_' + stamp + '.ps1', fwd);
+  setTimeout(() => downloadText('撤销脚本_' + stamp + '.ps1', rev), 300);
+  toast('已导出改名 / 撤销两个 PowerShell 脚本（只留痕，不会自动执行）', 'ok');
+}
+
+// modified: 下拉菜单用 fixed 定位，避免被 filterbar 的 overflow-x:auto 裁掉
+function positionMenu(details){
+  if(!details.open) return;
+  const pop = details.querySelector('.menu-pop');
+  if(!pop) return;
+  const r = details.getBoundingClientRect();
+  pop.style.left = Math.max(6, Math.min(r.left, innerWidth - pop.offsetWidth - 6)) + 'px';
+  pop.style.top = (r.bottom + 4) + 'px';
+}
+
+// modified: 统一的文件下载入口，UTF-8 BOM + CRLF 让 Windows PowerShell 直接可读
+function downloadText(filename, text){
+  const blob = new Blob(['\ufeff' + text.replace(/\n/g, '\r\n')], {type:'text/plain;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);  // Firefox 兼容
+}
+
 function exportList(){
   const rows = S.rows.filter(r => r.selected);
   if(!rows.length) return toast('没有勾选任何条目', 'err');
@@ -2875,6 +3045,21 @@ async function aiSuggest(){
 document.addEventListener('DOMContentLoaded', async () => {
   await boot();
   $('path').addEventListener('keydown', e => { if(e.key === 'Enter') scan(); });
+
+  // modified: R3 F2 编辑新名 —— 优先当前勾选行，其次鼠标停留行，再次第一行可改行。
+  // 已经在输入框/文本域里时不拦截，避免抢走正常的 F2 行为。
+  document.addEventListener('keydown', e => {
+    if(e.key !== 'F2' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const t = e.target;
+    if(t && (t.isContentEditable || (t.closest
+        && t.closest('input, textarea, select, [contenteditable]')))) return;
+    const rows = Array.from(document.querySelectorAll('#tbl .row'));
+    if(!rows.length) return;
+    const row = rows.find(x => x.classList.contains('sel') && x.querySelector('[data-edit]:not(:disabled)'))
+             || rows.find(x => x.matches(':hover') && x.querySelector('[data-edit]:not(:disabled)'))
+             || rows.find(x => x.querySelector('[data-edit]:not(:disabled)'));
+    if(row){ e.preventDefault(); focusEdit(row.querySelector('[data-edit]')); }
+  });
   document.querySelectorAll('.mask').forEach(m => {
     m.addEventListener('mousedown', e => { if(e.target === m) m.classList.remove('show'); });
   });

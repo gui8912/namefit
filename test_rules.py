@@ -2,6 +2,7 @@
 """规则层单元回归：中文数字、日期、清洗、参数边界与空名保护。"""
 import sys
 import os
+import unicodedata  # modified: NFC 匹配测试
 import unittest
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,21 @@ class ParamTest(unittest.TestCase):
         self.assertEqual(out, r'aC:\tempc')       # 字面反斜杠，不是 TAB
         self.assertNotIn('\t', out)
         self.assertFalse(validate.check(out)[0])  # 由最终文件名校验负责拦下非法 \
+
+    def test_regex_nfc_match_keeps_original_codepoints(self):
+        # modified: NFD 文件名 + NFC 查找串：视觉相同但码位不同，要能命中。
+        nfd = 'cafe\u0301报告'          # e + 组合重音符（NFD）
+        self.assertNotEqual(nfd, unicodedata.normalize('NFC', nfd))
+        out = one('regex', nfd, {'pattern': 'café', 'repl': '咖啡'})
+        self.assertEqual(out, '咖啡报告')
+        # 命中点之外的部分仍是原始码位：改的是 ASCII 段时用 NFD 原文验证不丢字
+        nfd2 = 'cafe\u0301 报告'
+        out2 = one('regex', nfd2, {'pattern': 'cafe', 'repl': 'CAFE'})
+        self.assertEqual(out2, 'CAFE\u0301 报告')
+        self.assertEqual(out2, unicodedata.normalize('NFD', out2))
+        # 原文本来就是 NFC 时行为不变
+        self.assertEqual(one('regex', 'café报告', {'pattern': 'café', 'repl': '咖啡'}),
+                         '咖啡报告')
 
     def test_huge_digits_is_clamped(self):
         out = one('pad_num', '文件1', {'digits': 10 ** 9})

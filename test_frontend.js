@@ -440,6 +440,77 @@ assert.strictEqual(
   assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);
   assert.strictEqual(run("wordsFromText('   ').length"), 0);
 
+  // modified: R1 按名称筛选的 NFC 匹配 —— NFD 文件名要能被 NFC 关键词命中。
+  fakeEl('kw').value = 'café';
+  assert.strictEqual(run("rowVisible({old_name:'cafe\\u0301报告', new_name:'x'})"), true,
+                     'NFD 文件名要能被 NFC 关键词筛到');
+  fakeEl('kw').value = 'cafe\u0301';
+  assert.strictEqual(run("rowVisible({old_name:'café报告', new_name:'x'})"), true,
+                     'NFC 文件名也要能被 NFD 关键词筛到');
+  fakeEl('kw').value = '不存在';
+  assert.strictEqual(run("rowVisible({old_name:'café报告', new_name:'x'})"), false,
+                     '不匹配的仍要隐藏');
+  fakeEl('kw').value = '';
+
+  // modified: R2 改动片段高亮 —— 删除红划线 / 新增绿底，只显示变化区。
+  const dh = run("diffHtml('2026-03-15报告', '2026年03月15日报告')");
+  assert(dh.includes('<del>'), '要标出被删片段');
+  assert(dh.includes('<ins>'), '要标出被加片段');
+  assert(run("noteHtml({old_name:'a副本',new_name:'a',reason:'x'})").includes('title="改动片段'),
+         'diff 行要有说明 title');
+  assert.strictEqual(run("diffHtml('同一名字', '同一名字')"), '', '无变化不显示 diff');
+  assert.strictEqual(run("diffHtml('', '')"), '', '空名不显示 diff');
+  // 长名字退化路径不能报错，且仍要给出差异
+  assert(run("diffHtml('甲'.repeat(300), '乙'.repeat(300))").includes('<ins>'),
+         '超长名字也要高亮，不能卡死');
+  // noteHtml 有差异时优先显示 diff，无差异时回退到原因文本
+  assert(run("noteHtml({old_name:'报告副本',new_name:'报告',reason:'移除噪声词'})").includes('<del>'),
+         '有差异时显示 diff');
+  assert(run("noteHtml({old_name:'报告',new_name:'报告',reason:'与原名相同'})").includes('与原名相同'),
+         '无差异时显示原因');
+  assert(run("noteHtml({old_name:'cafe\\u0301报告',new_name:'café报告',reason:'Unicode 归一化'})")
+         .includes('Unicode 归一化'), '只有 NFC 编码差异时显示原因，不碎成 diff');
+
+  // modified: R3 行内编辑 —— focusEdit 对禁用框返回 false，对可编辑框聚焦并全选。
+  assert.strictEqual(run('focusEdit(null)'), false, '空输入框直接返回 false');
+  const fakeInput = fakeEl('__edit_probe');
+  fakeInput.disabled = false;
+  fakeInput.select = () => { fakeInput._selected = true; };
+  assert.strictEqual(run("focusEdit($('__edit_probe'))"), true, '可编辑框返回 true');
+  assert.strictEqual(fakeInput._selected, true, '进入编辑要全选，方便直接打字覆盖');
+  fakeInput.disabled = true;
+  assert.strictEqual(run("focusEdit($('__edit_probe'))"), false, '禁用框不能编辑');
+  // 手工改动后仍由 revalidateRows 即时复验（已有逻辑，确认没被 R2 破坏）
+  run(`S.rows = [{id:'r1', old_name:'a.txt', new_name:'a.txt', dir:'D:', status:'ok', selected:true}];
+       S.rows[0].new_name='b.txt'; revalidateRows(new Set([S.rows[0]]));`);
+  assert.strictEqual(run('S.rows[0].status'), 'ok', '改成合法新名应可改');
+  assert.strictEqual(run('S.rows[0]._manual'), true, '手工改动要打标记，不被规则重算覆盖');
+
+  // modified: R5 PowerShell 脚本转义 —— 单引号串里的 ' 要翻倍，$ 与反引号保持字面
+  assert.strictEqual(run("psStr(\"D:/a'b/c\")"), "'D:/a''b/c'", '单引号要翻倍');
+  assert.strictEqual(run("psStr('$env:TEMP`x')"), "'$env:TEMP`x'", '$ 与反引号不转义');
+  // exportScripts 只挑 status=ok 且真改名的条目；用桩接住两个下载文件
+  run(`globalThis.downloadText = (name, text) => { globalThis._dl.push([name, text]); };
+       globalThis._dl = [];`);
+  run(`S.rows = [
+    {id:'a', old_name:'旧.txt', new_name:'新.txt', dir:'D:/x', ext:'.txt', status:'ok', selected:true},
+    {id:'b', old_name:'同.txt', new_name:'同.txt', dir:'D:/x', ext:'.txt', status:'ok', selected:true},
+    {id:'c', old_name:'冲突.txt', new_name:'x.txt', dir:'D:/x', ext:'.txt', status:'conflict', selected:false}
+  ]; toast=()=>{};`);
+  // 撤销脚本延迟 300ms 触发，测试里用真实定时器等一下
+  await run('exportScripts()');
+  await new Promise(res => setTimeout(res, 400));
+  const dl = context._dl;
+  assert.strictEqual(dl.length, 2, '应导出改名 + 撤销两个脚本');
+  assert(dl[0][1].includes('Rename-Item -LiteralPath'), '要用 LiteralPath 避免通配符误伤');
+  assert(dl[0][1].includes('Split-Path -Leaf'), '临时名要用完整路径，取名时用 Split-Path');
+  assert(dl[0][1].includes('$steps = @('), '脚本要自包含步骤表');
+  assert(dl[0][1].includes('$ErrorActionPreference = "Stop"'), '出错要停下');
+  assert(dl[0][1].includes('D:\\x\\旧.txt'), '改名脚本要含原路径');
+  assert(!dl[0][1].includes('同.txt'), '无变化的条目不应导出');
+  assert(dl[1][1].includes('D:\\x\\新.txt'), '撤销脚本从新名回到旧名');
+  assert(dl[1][1].includes('D:\\x\\旧.txt'), '撤销脚本要含原路径');
+
   // modified: 筛选器（参照 Everything）：默认分类齐全、按类型填「只包含」。
   assert(run('DEFAULT_FILTERS.length') >= 8, '至少 8 个内置筛选器');
   assert.strictEqual(

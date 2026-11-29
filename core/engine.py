@@ -288,7 +288,11 @@ def scan(root, recursive=False, include_dirs=False, keyword='', include='', excl
     def _emit(entry_dir, name, is_dir, size, mtime):
         nonlocal truncated
         # 先过滤再计数，否则前 limit 个都不匹配时会把名额耗光
-        if keyword and keyword.lower() not in name.lower():
+        # modified: NFC 匹配 —— macOS / 网页拷来的 NFD 名字（组合重音符）
+        # 与用户敲的 NFC 关键词视觉相同却码位不同，两边都归一后再比。
+        # 只影响筛选，name 原样进清单、落盘码位不变。
+        if keyword and unicodedata.normalize('NFC', keyword).lower() \
+                not in unicodedata.normalize('NFC', name).lower():
             return True
         if dir_only and not is_dir:    # modified: 与 Everything 的 folder: 同义
             return True

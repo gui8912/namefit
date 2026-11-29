@@ -12,6 +12,7 @@
 
 import os
 import re
+import unicodedata  # modified: NFC 匹配 —— 只用于比较，不改落盘码位
 
 from . import cn_num, text_norm
 
@@ -133,9 +134,26 @@ def _r_regex(stem, p, ctx):
     except re.error as e:
         ctx.setdefault('errors', []).append('替换执行失败：%s' % e)
         return stem
+
+    # modified: NFC 匹配 —— 原文没命中但 NFC 形式命中时（NFD 文件名 + NFC 查找串），
+    # 用 NFD 形态的模式在**原文**上再替换一次。这样匹配语义统一了，
+    # 而未命中部分的码位一点不动，落盘仍是原始写法。
+    hits = 0
+    if new == stem:
+        nfc_stem = unicodedata.normalize('NFC', stem)
+        if nfc_stem != stem and rx.search(nfc_stem):
+            pat_nfd = unicodedata.normalize('NFD', pat)
+            if pat_nfd != pat:
+                try:
+                    rx_nfd = re.compile(pat_nfd, flags)
+                    new = rx_nfd.sub(repl, stem, count=count)
+                    hits = len(rx_nfd.findall(stem))
+                except re.error as e:
+                    ctx.setdefault('errors', []).append('NFC 匹配失败：%s' % e)
     if new != stem:
+        if not hits:
+            hits = len(rx.findall(stem))
         ctx.setdefault('regex_hits', 0)
-        hits = len(rx.findall(stem))
         ctx['regex_hits'] += hits if p.get('all', True) else min(1, hits)
     return new
 
