@@ -638,10 +638,12 @@ details.cfg .inner{padding:0 11px 11px}
     <h3>符号清洗 · 强度说明</h3>
     <div class="body">
       <p style="margin:0 0 10px;color:var(--muted)">
-        三档都<b>先</b>做同一批基础处理：Windows 非法字符 <code>\ / : * ? " &lt; &gt; |</code>
-        换成 <code>-</code>；全角标点转半角（<code>（）→ ()</code>、<code>，→ ,</code>）；
-        <code>○</code> 归一成 <code>〇</code>（保住「二○二六」）；
-        带圈数字 / 几何符号 / emoji / 零宽字符一律清掉。
+        <b>仅处理非法字符</b>档单独提前返回：只把 Windows 非法字符
+        <code>\ / : * ? " &lt; &gt; |</code> 和控制符换成 <code>-</code>，其余一律原样不动。
+        <b>标准 / 激进</b>两档才共用这批基础处理：全角标点转半角
+        （<code>（）→ ()</code>、<code>，→ ,</code>）、<code>○</code> 归一成 <code>〇</code>
+        （保住「二○二六」）、带圈数字 / 几何符号 / emoji / 零宽字符清掉、
+        非法字符换成 <code>-</code>。
       </p>
       <table class="ftable" style="font-size:12px">
         <thead><tr><th style="width:110px">档位</th><th>保留</th><th>删掉 / 替换</th></tr></thead>
@@ -658,14 +660,21 @@ details.cfg .inner{padding:0 11px 11px}
           </tr>
           <tr>
             <td><b>激进</b></td>
-            <td>只留中文、字母、数字和 <code>- _ . ( )</code>、空格</td>
+            <td>只留中文、字母、数字和 <code>- _ . ( )</code>、空格 —— <b>小数点保留</b></td>
             <td>连 <code>+ [ ] { } , ! @ # $ % ^ &amp; ~ = '</code> 也删掉</td>
           </tr>
         </tbody>
       </table>
       <p class="hintline" style="margin-top:10px">
-        三档收尾都一样：连续空白并成一个，连续 <code>- _</code> 并成一个，分隔符两侧空格去掉，
-        末尾的点号与空格去掉。书名号不会映射为 <code>&lt; &gt;</code>（那是 Windows 非法字符），而是直接删除。
+        标准 / 激进两档收尾：连续空白并成一个，连续 <code>- _</code> 并成一个，
+        分隔符两侧空格去掉，末尾的点号与空格去掉（仅处理非法字符档不做收尾）。
+        书名号不会映射为 <code>&lt; &gt;</code>（那是 Windows 非法字符），而是直接删除。
+      </p>
+      <p class="hintline" style="margin-top:6px">
+        <b>小数点</b>：三档都保留中间的 <code>.</code>，所以 <code>01.序言</code> 原样不变、
+        <code>1.5 报告</code> 也不会被改成 <code>15 报告</code>；只有<b>末尾</b>的点号会被去掉
+        （<code>01.序言.</code> → <code>01.序言</code>，标准 / 激进），因为 Windows 不允许文件名以点结尾。
+        另注意 <code>01.序言</code> 会被当成「主名 01 + 扩展名 .序言」，默认「只改主名」时点号根本不进规则链。
       </p>
     </div>
     <div class="foot"><div style="flex:1"></div>
