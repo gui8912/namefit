@@ -617,16 +617,14 @@ RULES = [
     {
         'id': 'regex', 'name': '查找替换 / 正则',
         'group': '替换', 'default': False,
-        'desc': 'PowerRename 式查找替换，支持正则与 $1 捕获组',
+        # modified: 冗长的用法说明已删，改看右侧「正则示例」弹窗里的逐条对比
+        'desc': '',
         'action': {'type': 'regex_examples', 'label': '正则示例'},  # modified: 可编辑的常用正则例子
         'params': [
             {'key': 'pattern', 'type': 'text', 'label': '查找', 'default': ''},
             {'key': 'repl', 'type': 'text', 'label': '替换为', 'default': ''},
             {'key': 'ignore_case', 'type': 'bool', 'label': '忽略大小写', 'default': True},
             {'key': 'all', 'type': 'bool', 'label': '替换全部（否则只换第一个）', 'default': True},
-            {'key': 'help', 'type': 'note', 'label':
-                '删空格：查找框填一个空格（或 \\s+ 连同制表符一起删），「替换为」留空；'
-                '例：查找 (\\d{4})-(\\d{2}) 替换 $1年$2月；查找 ^ 替换 prefix_'},
         ], 'fn': _r_regex,
     },
     {

@@ -115,7 +115,13 @@ aside{
 
 .params{display:none;margin:7px 0 2px 0;padding:8px 9px;background:#11141a;border-radius:6px}
 .rule.on .params{display:block}
-.ract{margin:6px 0 0 38px}
+/* modified: 小按钮与开关同排，固定在卡片右侧，不额外占一行 */
+.ract{
+  flex:0 0 auto;margin-left:auto;align-self:flex-start;
+  background:transparent;border:1px solid var(--line2);color:var(--muted);
+  border-radius:5px;padding:2px 6px;font-size:10.5px;line-height:1.35;white-space:nowrap;
+}
+.ract:hover{color:var(--fg);border-color:var(--accent)}
 .prow{display:flex;align-items:center;gap:7px;margin-bottom:6px}
 .prow:last-child{margin-bottom:0}
 .prow label{flex:0 0 auto;color:var(--muted);font-size:11.5px;min-width:70px}
@@ -138,8 +144,11 @@ aside{
   border-bottom:1px solid var(--line);font-size:11.5px;
 }
 .rex:last-child{border-bottom:none}
+.rex-main{flex:1;min-width:0}
 .rex code{background:var(--panel2);padding:2px 5px;border-radius:4px;color:var(--fg)}
-.rex-arrow{color:var(--dim);flex:0 0 auto}
+.rex-arrow{color:var(--dim);flex:0 0 auto;margin:0 4px}
+/* modified: 每条示例下方的「原名 → 新名」对比 */
+.rex-demo{margin-top:4px;color:var(--green);font-size:11px;word-break:break-all}
 .rex .btn{margin-left:auto;flex:0 0 auto;padding:3px 8px;font-size:11px}
 
 /* ---------- 右侧 ---------- */
@@ -689,8 +698,9 @@ details.cfg .inner{padding:0 11px 11px}
     <h3>正则示例 · 可编辑</h3>
     <div class="body">
       <div style="margin-bottom:9px;color:var(--muted)">
-        每行一条，格式 <code>查找 =&gt; 替换为</code>；点「复制」把查找串填进输入框。
-        可随意增删自己的例子，保存后记在浏览器本地，下次打开还在。
+        每行一条，格式 <code>查找 =&gt; 替换为（原名 → 新名）</code>，
+        末尾括号里是效果对比，只用于看结果、<b>不会被填进规则</b>。
+        点「填入」即把查找与替换写进上面的输入框。可随意增删，保存后记在浏览器本地。
       </div>
       <textarea id="regexExamplesText" class="ai-ins" style="min-height:150px" spellcheck="false"
         oninput="renderRegexExampleList()" placeholder="(\d{4})-(\d{2}) => $1年$2月"></textarea>
@@ -1135,12 +1145,17 @@ function renderRules(){
       }
     }
 
+    // modified: 小按钮挪进开关同一行，紧靠标题右侧；desc 为空就不渲染空行
+    const descHtml = r.desc ? `<small>${esc(r.desc)}</small>` : '';
+    const actHtml = r.action
+      ? `<button type="button" class="ract" data-act="${esc(r.action.type)}" `
+        + `title="${esc(r.action.label)}">${esc(r.action.label)}</button>` : '';
     el.innerHTML = `
       <div class="rule-top">
         <label class="sw"><input type="checkbox" ${on ? 'checked' : ''} data-toggle="${r.id}"><i></i></label>
-        <div class="rule-name">${esc(r.name)}<small>${esc(r.desc)}</small></div>
+        <div class="rule-name">${esc(r.name)}${descHtml}</div>
+        ${actHtml}
       </div>
-      ${r.action ? `<button class="btn sm ghost ract" data-act="${esc(r.action.type)}">${esc(r.action.label)}</button>` : ''}
       ${phtml ? `<div class="params">${phtml}</div>` : ''}`;
     box.appendChild(el);
   }
@@ -2330,19 +2345,36 @@ async function restoreNoise(){
 /* ---------------- 正则示例：可编辑，存浏览器本地 ---------------- */
 const REGEX_EXAMPLES_KEY = 'rename-regex-examples-v1';  // modified
 
-// modified: 内置例子；格式「查找 => 替换为」，=> 后面的空格属于替换值本身时保留
+// modified: 内置例子；格式「查找 => 替换为（原名 → 新名）」
+// modified: 末尾括号里的对比只用于展示，点「填入」时会被剥掉，不会写进规则。
 const DEFAULT_REGEX_EXAMPLES = [  // modified
-  '(\\d{4})-(\\d{2})-(\\d{2}) => $1年$2月$3日',  // modified
-  '^ => 【加急】',  // modified
-  '$ => _已核对',  // modified
-  '\\s+ => _',  // modified
-  'IMG_(\\d+) => 照片$1',  // modified
-  '^(第)([一二三四五六七八九十]+)(章) => $1$2$3',  // modified
-  '(.*)副本$ => $1',  // modified
-  '[【\\[]([^【\\]]+)[】\\]] => $1',  // modified
-  '(\\d+)\\.(.*) => $1_$2',  // modified
-  '一个空格 => （替换为留空：删空格）'  // modified: 展示用法，非可直接套用
+  '(\\d{4})-(\\d{2})-(\\d{2}) => $1年$2月$3日（2026-03-15 → 2026年03月15日）',  // modified
+  '^ => 【加急】（报告 → 【加急】报告）',  // modified
+  '$ => _已核对（报告 → 报告_已核对）',  // modified
+  '\\s+ => _（会议 纪要 终稿 → 会议_纪要_终稿）',  // modified
+  'IMG_(\\d+) => 照片$1（IMG_0031 → 照片0031）',  // modified
+  '^(第)([一二三四五六七八九十]+)(章) => 第$2部分（第三章 → 第三部分）',  // modified: 换掉前后相同的无效示例
+  '(.*)副本$ => $1（报告副本 → 报告）',  // modified
+  '[【\\[]([^【\\]]+)[】\\]] => $1（【通知】 → 通知）',  // modified
+  '(\\d+)\\.(.*) => $1_$2（01.序言 → 01_序言）',  // modified
+  '一个空格 => （替换为留空：删空格；第九章 第一部分 → 第九章第一部分）'  // modified
 ];  // modified
+
+// modified: 剥掉行尾的「（原名 → 新名）」展示括号，返回 {pattern, repl, demo}
+function parseRegexExample(line){  // modified
+  let s = String(line || '').trim();  // modified
+  let demo = '';  // modified
+  const m = s.match(/（([^（）]*→[^（）]*)）\s*$/);  // modified
+  if(m){ demo = m[1].trim(); s = s.slice(0, m.index).trim(); }  // modified
+  const i = s.indexOf('=>');  // modified
+  if(i < 0) return {pattern:'', repl:'', demo, raw:line};  // modified
+  let pattern = s.slice(0, i).trim();  // modified
+  let repl = s.slice(i + 2).trim();  // modified
+  // modified: 「一个空格」是给肉眼看的占位，真正填入时还原成单个空格
+  if(pattern === '一个空格') pattern = ' ';  // modified
+  if(repl === '（留空）' || repl === '（替换为留空：删空格）') repl = '';  // modified
+  return {pattern, repl, demo, raw:line};  // modified
+}  // modified
 
 function loadRegexExamples(){  // modified
   try{  // modified
@@ -2365,11 +2397,12 @@ function renderRegexExampleList(){  // modified
   if(!box) return;  // modified
   const lines = regexExampleLines();  // modified
   box.innerHTML = lines.map((line, i) => {  // modified
-    const iSep = line.indexOf('=>');  // modified
-    const pat = iSep < 0 ? line : line.slice(0, iSep).trim();  // modified
-    const rep = iSep < 0 ? '' : line.slice(iSep + 2).trim();  // modified
-    return `<div class="rex"><code>${esc(pat)}</code><span class="rex-arrow">→</span>`  // modified
-      + `<code>${esc(rep || '（留空）')}</code>`  // modified
+    const x = parseRegexExample(line);  // modified: 剥掉展示括号，避免把对比填进规则
+    const demoHtml = x.demo  // modified
+      ? `<div class="rex-demo">${esc(x.demo)}</div>` : '';  // modified
+    return `<div class="rex"><div class="rex-main">`  // modified
+      + `<code>${esc(x.pattern || '（空）')}</code><span class="rex-arrow">→</span>`  // modified
+      + `<code>${esc(x.repl || '（留空）')}</code>${demoHtml}</div>`  // modified
       + `<button class="btn sm ghost" onclick="useRegexExample(${i})">填入</button></div>`;  // modified
   }).join('') || '<div class="hintline">还没有示例，在上面文本框里加几行。</div>';  // modified
   updateRegexExamplesHint();  // modified
@@ -2404,14 +2437,12 @@ function restoreRegexExamples(){  // modified
 function useRegexExample(idx){  // modified
   const line = regexExampleLines()[idx];  // modified
   if(!line) return;  // modified
-  const i = line.indexOf('=>');  // modified
-  if(i < 0){ toast('这行缺少「=>」，请按「查找 => 替换为」格式写', 'err'); return; }  // modified
-  const pattern = line.slice(0, i).trim();  // modified
-  const repl = line.slice(i + 2).trim();  // modified
-  if(!pattern){ toast('「=>」左边是空的，没东西可填', 'err'); return; }  // modified
+  const x = parseRegexExample(line);  // modified: 演示括号不写进规则参数
+  if(line.indexOf('=>') < 0){ toast('这行缺少「=>」，请按「查找 => 替换为」格式写', 'err'); return; }  // modified
+  if(!x.pattern){ toast('「=>」左边是空的，没东西可填', 'err'); return; }  // modified
   S.params.regex = S.params.regex || {};  // modified
-  S.params.regex.pattern = pattern;  // modified
-  S.params.regex.repl = (repl === '（留空）' || repl === '（替换为留空：删空格）') ? '' : repl;  // modified
+  S.params.regex.pattern = x.pattern;  // modified
+  S.params.regex.repl = x.repl;  // modified
   S.enabled.regex = true;  // modified: 填了例子就顺手启用这条规则
   renderRules();  // modified: 重绘规则卡片，让新值和开关回显
   saveUiState();  // modified

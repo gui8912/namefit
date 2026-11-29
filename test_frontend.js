@@ -416,6 +416,24 @@ assert.strictEqual(
   fakeEl('regexExamplesText').value = 'aaaa => （留空）';
   run(`S.params = {}; useRegexExample(0);`);
   assert.strictEqual(run('S.params.regex.repl'), '', '留空占位应还原为空串');
+
+  // modified: 每条示例带「（原名 → 新名）」对比；对比只展示，不写进规则参数
+  assert(run("DEFAULT_REGEX_EXAMPLES.every(x => x.includes('→'))"),
+         '内置示例要带前后对比');
+  const demoParsed = run("parseRegexExample('(\\\\d+) => 数字$1（01.序言 → 01_序言）')");
+  assert.strictEqual(demoParsed.pattern, '(\\d+)', '对比括号不能混进查找串');
+  assert.strictEqual(demoParsed.repl, '数字$1', '对比括号不能混进替换串');
+  assert.strictEqual(demoParsed.demo, '01.序言 → 01_序言', '要解析出对比文本');
+  const spaceParsed = run("parseRegexExample('一个空格 => （替换为留空：删空格；第九章 第一部分 → 第九章第一部分）')");
+  assert.strictEqual(spaceParsed.pattern, ' ', '「一个空格」占位要还原真空格');
+  assert.strictEqual(spaceParsed.repl, '', '占位说明要还原成空替换');
+  // 列表要显示对比、且「填入」用的索引仍对得上
+  fakeEl('regexExamplesText').value = 'aaaa => bb（甲 → 乙）\ncc => dd';
+  run('renderRegexExampleList()');
+  assert(fakeEl('regexExampleList').innerHTML.includes('甲 → 乙'), '列表要显示对比');
+  assert(fakeEl('regexExampleList').innerHTML.includes('useRegexExample(0)'), '按钮索引要保留');
+  run(`S.params = {}; useRegexExample(0);`);
+  assert.strictEqual(run('S.params.regex.repl'), 'bb', '填入时不能把对比写进替换串');
   context.localStorage.removeItem('rename-regex-examples-v1');
 
   // modified: 空格 / 换行 / 逗号 / 顿号 / 分号都算分隔符，与后端一致。
