@@ -2840,7 +2840,10 @@ function positionMenu(details){
 
 // modified: 统一的文件下载入口，UTF-8 BOM + CRLF 让 Windows PowerShell 直接可读
 function downloadText(filename, text){
-  const blob = new Blob(['\ufeff' + text.replace(/\n/g, '\r\n')], {type:'text/plain;charset=utf-8'});
+  // modified: 先把 CRLF / 裸 CR 统一成 LF，再整体转 CRLF。
+  // 直接 replace(/\n/g) 会把调用方已拼好的 \r\n 变成 \r\r\n（脚本导出踩过）。
+  const body = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\n/g, '\r\n');
+  const blob = new Blob(['\ufeff' + body], {type:'text/plain;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;

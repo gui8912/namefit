@@ -101,6 +101,12 @@ def format_date(y, m, d, style='dash'):
 # 正则替换（对标 PowerRename / KRename 的 Find & Replace）
 # ============================================================
 
+# modified: NFD 化会把一个字符拆成多个码位。拆出来的码位若落在字符类、
+# 量词、分组或交替里，语义就变了（[é] → [e + 组合重音]、é+ → 只有重音被重复），
+# 所以含这些结构符号的模式一律不做 NFC 回退，只提示用户改用字面量。
+_REGEX_STRUCT_CHARS = set('[]{}()*+?|\\')
+
+
 def _r_regex(stem, p, ctx):
     """
     查找替换。替换串支持两种捕获组写法：$1 和 \\1 都认（PowerRename 用 $1）。
@@ -144,12 +150,21 @@ def _r_regex(stem, p, ctx):
         if nfc_stem != stem and rx.search(nfc_stem):
             pat_nfd = unicodedata.normalize('NFD', pat)
             if pat_nfd != pat:
-                try:
-                    rx_nfd = re.compile(pat_nfd, flags)
-                    new = rx_nfd.sub(repl, stem, count=count)
-                    hits = len(rx_nfd.findall(stem))
-                except re.error as e:
-                    ctx.setdefault('errors', []).append('NFC 匹配失败：%s' % e)
+                # modified: 模式含正则结构符号时，NFD 化会改变分组/量词/字符类的语义，
+                # 宁可不动也不能改错，只提示改用字面量查找。
+                unsafe = sorted(_REGEX_STRUCT_CHARS.intersection(pat))
+                if unsafe:
+                    ctx.setdefault('errors', []).append(
+                        '文件名是 NFD 编码（常见于 macOS 拷贝），而查找串含正则符号 %s，'
+                        '无法安全归一化匹配；请改用不含这些符号的字面量查找'
+                        % ' '.join(unsafe))
+                else:
+                    try:
+                        rx_nfd = re.compile(pat_nfd, flags)
+                        new = rx_nfd.sub(repl, stem, count=count)
+                        hits = len(rx_nfd.findall(stem))
+                    except re.error as e:
+                        ctx.setdefault('errors', []).append('NFC 匹配失败：%s' % e)
     if new != stem:
         if not hits:
             hits = len(rx.findall(stem))

@@ -14,7 +14,8 @@ def one(rule_id, text, params=None, ctx=None):
     enabled = {r['id']: r['id'] == rule_id for r in rules.RULES}
     p = rules.default_params()
     p[rule_id].update(params or {})
-    return rules.apply_pipeline(text, enabled, p, ctx or {})[0]
+    # modified: 用 is None 判断，空的 {} 也是有效 ctx，规则会往里写 errors
+    return rules.apply_pipeline(text, enabled, p, ctx if ctx is not None else {})[0]
 
 
 class CnNumTest(unittest.TestCase):
@@ -112,6 +113,26 @@ class ParamTest(unittest.TestCase):
         # 原文本来就是 NFC 时行为不变
         self.assertEqual(one('regex', 'café报告', {'pattern': 'café', 'repl': '咖啡'}),
                          '咖啡报告')
+
+    def test_regex_nfc_fallback_refuses_struct_patterns(self):
+        # modified: NFD 化会拆散字符，落在字符类/量词里语义会变，必须拒绝回退
+        nfd = 'cafe\u0301报告'
+
+        # 字符类：[é] NFD 化后变成 [e + 组合重音]，会把重音符留下
+        ctx = {}
+        out = one('regex', nfd, {'pattern': 'caf[é]', 'repl': 'CAFE'}, ctx)
+        self.assertEqual(out, nfd, '含字符类的模式不能做 NFC 回退')
+        self.assertNotIn('\u0301', out.replace(nfd, ''), '不应凭空产生组合重音')
+        self.assertTrue(any('NFD' in e for e in ctx.get('errors', [])), '要给出提示')
+
+        # 量词：é+ NFD 化后只有重音被重复
+        ctx2 = {}
+        out2 = one('regex', nfd, {'pattern': 'café+', 'repl': 'X'}, ctx2)
+        self.assertEqual(out2, nfd, '含量词的模式不能做 NFC 回退')
+        self.assertTrue(any('NFD' in e for e in ctx2.get('errors', [])), '要给出提示')
+
+        # 纯字面量仍可回退（回归保护）
+        self.assertEqual(one('regex', nfd, {'pattern': 'café', 'repl': '咖啡'}), '咖啡报告')
 
     def test_huge_digits_is_clamped(self):
         out = one('pad_num', '文件1', {'digits': 10 ** 9})

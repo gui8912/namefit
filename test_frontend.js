@@ -24,11 +24,13 @@ function fakeEl(id) {
     appendChild() {},
     insertAdjacentElement() {},
     focus() {}, select() {},
+    click() {},  // modified: downloadText 里 a.click() 触发下载
   });
 }
 // modified: 规则状态持久化需要 localStorage / document.cookie 的桩。
 const storage = {};
 const cookieJar = {};
+const blobs = [];  // modified: downloadText 产出的文本
 const context = {
   console,
   localStorage: {
@@ -43,6 +45,7 @@ const context = {
     querySelectorAll() { return []; },
     createElement() { return fakeEl('__new_' + Math.random()); },
     createDocumentFragment() { return fakeEl('__frag'); },
+    body: {appendChild() {}, removeChild() {}},  // modified: 下载时临时挂 a 标签
     get cookie() { return Object.keys(cookieJar).map(k => k + '=' + cookieJar[k]).join('; '); },
     set cookie(v) {
       const pair = String(v).split(';')[0];
@@ -56,6 +59,9 @@ const context = {
   setTimeout,
   clearTimeout,
   fetch: async () => { throw new Error('测试中不应发起网络请求'); },
+  // modified: 接住下载内容，用来断言 BOM 与行尾；URL 桩避免真的创建 blob 地址
+  Blob: class { constructor(parts) { blobs.push(parts.join('')); } },
+  URL: { createObjectURL() { return 'blob:test'; }, revokeObjectURL() {} },
 };
 vm.createContext(context);
 vm.runInContext(match[1], context, {filename: 'index.html'});
@@ -79,6 +85,16 @@ assert.strictEqual(run("withExt('报告.pdf', '.docx')"), '报告.docx');
 assert.strictEqual(run("parsePaths('D:\\\\dir\\\\a;b.txt')[0]"), 'D:\\dir\\a;b.txt');
 assert.strictEqual(run("csvCell(' =SUM(A1:A2)')"), '"\' =SUM(A1:A2)"');
 assert.strictEqual(run("csvCell('a\"b')"), '"a""b"');
+
+// modified: 下载统一行尾 —— 已拼好的 CRLF 不能再被替换成 CR CR LF（脚本曾出过双 CR）
+run("downloadText('t.ps1', 'a\\r\\nb\\nc')");
+{
+  const body = blobs[0];
+  assert(body.startsWith('\ufeff'), '下载内容要带 BOM');
+  assert(!body.includes('\r\r\n'), '不能出现双 CR');
+  assert.strictEqual((body.match(/\r\n/g) || []).length, 2, '两处换行都应是 CRLF');
+  assert.strictEqual((body.match(/(^|[^\r])\n/g) || []).length, 0, '不能残留裸 LF');
+}
 
 // 执行范围：所有 status=ok 且勾选的条目都参与，不再被 800 行静默截断。
 run(`S.rows = Array.from({length: 901}, (_, i) => ({
