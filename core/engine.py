@@ -373,6 +373,19 @@ def _time_ctx(ts):
         return {'mtime_str': '', 'mtime_full': '', 'year': '', 'month': '', 'day': ''}
 
 
+_NAT_SPLIT = re.compile(r'(\d+)')  # modified: 自然排序按数字段切分
+
+
+def _natural_key(s):  # modified
+    """自然排序键：数字段按数值比，文本段按小写比。
+
+    修正字典序把 1、2、10 排成 1、10、2 的问题；数字段排在文本段前面，
+    与资源管理器「1.txt 在 a.txt 之前」的习惯一致。
+    """
+    parts = [p for p in _NAT_SPLIT.split(str(s).lower()) if p != '']
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
+
+
 def sort_items(items, by='name', desc=False):
     """
     排序会决定序号的顺序，所以必须在生成序号之前做。
@@ -383,6 +396,8 @@ def sort_items(items, by='name', desc=False):
     key = {
         # 先按目录再按名称，保证同一目录的文件聚在一起（否则跨目录同名文件会混排）
         'name': lambda i: (os.path.normcase(i['dir']), os.path.basename(i['name']).lower()),
+        'name_nat': lambda i: (os.path.normcase(i['dir']),  # modified: 名称自然序
+                               _natural_key(os.path.basename(i['name']))),
         'mtime': lambda i: (os.path.normcase(i['dir']), i.get('mtime', 0)),
         'size': lambda i: (os.path.normcase(i['dir']), i.get('size', 0)),
         'type': lambda i: (os.path.normcase(i['dir']),
@@ -425,6 +440,17 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
     out = []
     dir_seen = {}
 
+    # modified: 同主名组队 —— 按「目录 + 去扩展名主名」分组，组号只在每组首次出现时递增。
+    # 让 报告.docx 与 报告.pdf 共用同一个序号，而 附件1 / 附件2 各占各的号。
+    group_index, group_dir_index, group_dir_total = {}, {}, {}
+    for it in items:
+        _stem = it['name'] if it.get('is_dir') else validate.split_ext(it['name'])[0]
+        _gk = (os.path.normcase(it.get('dir', '')), _stem.strip().lower())
+        if _gk not in group_index:
+            group_index[_gk] = len(group_index)
+            group_dir_index[_gk] = group_dir_total.get(_gk[0], 0)
+            group_dir_total[_gk[0]] = group_dir_index[_gk] + 1
+
     for i, it in enumerate(items):
         name = it['name']
         is_dir = it.get('is_dir', False)
@@ -433,10 +459,15 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
         dkey = os.path.normcase(it.get('dir', ''))
         dir_idx = dir_seen.get(dkey, 0)
         dir_seen[dkey] = dir_idx + 1
+        gk = (dkey, stem.strip().lower())  # modified: 同主名组队
 
         size = int(it.get('size', 0) or 0)
         ctx = {
             'index': i, 'dir_index': dir_idx, 'total': total, 'ext': ext,
+            'group_index': group_index.get(gk, 0),  # modified: 全局组号
+            'group_dir_index': group_dir_index.get(gk, 0),  # modified: 目录内组号
+            'group_total': max(1, len(group_index)),  # modified: 全局组数（补零用）
+            'group_total_dir': max(1, group_dir_total.get(dkey, 1)),  # modified: 目录内组数
             'old_stem': stem,
             'parent': os.path.basename(os.path.normpath(it.get('dir', ''))),
             'grandparent': os.path.basename(

@@ -485,6 +485,7 @@ details.cfg .inner{padding:0 11px 11px}
         <input id="kw" class="kwbox" placeholder="按名称筛选…" oninput="filterRows()">
         <select id="sortBy" class="sel" onchange="sortChanged()" title="排序决定序号的先后顺序">
           <option value="name">按名称</option>
+          <option value="name_nat">按名称（自然序）</option>
           <option value="mtime">按修改时间</option>
           <option value="size">按大小</option>
           <option value="type">按类型</option>
@@ -1583,6 +1584,15 @@ function schedulePreview(){
   if($('testName') && $('testName').value) scheduleTest();
 }
 
+// modified: 勾选继承。只有「上次就是可改」的行，才把未勾当成用户主动取消；
+// 上次未变化 / 冲突 / 非法的行，其 selected=false 只是默认值，规则改了要回到默认勾选。
+function inheritSelected(prevRow, row){  // modified
+  if(prevRow && prevRow.status === 'ok'){  // modified
+    return !!(prevRow.selected && row.status === 'ok');  // modified
+  }  // modified
+  return !!(row.selected && row.status === 'ok');  // modified
+}  // modified
+
 async function preview(){
   if(!S.root) return;
   const seq = ++S.previewSeq;
@@ -1601,16 +1611,15 @@ async function preview(){
     if(handleStale(r)) return;
     if(!r.ok){ toast(r.error || '预览失败', 'err'); return; }
     S.sid = r.sid || S.sid;
-    // 重新预览不能把用户手动取消的勾选全部恢复；按路径继承，只有仍可改的行保留。
-    const prev = new Map(S.rows.map(x => [x.path, !!x.selected]));
+    // modified: 只把「上次可改且被取消」当成用户意图；未变化/冲突/非法行的 false 是默认值，
+    // 规则改动后它们变成可改时应回到默认勾选，否则启用规则后整批都是未勾的。
+    const prev = new Map(S.rows.map(x => [x.path, x]));
     // 手工编辑 / 对照表导入 / AI 建议写入的新名也要按路径继承；原来只继承 selected，
     // 导致调一下排序或规则就把用户改好的名字静默换成规则重算结果。
     const manual = new Map(S.rows.filter(x => x._manual)  // modified
                            .map(x => [x.path, x.new_name]));  // modified
     S.rows = r.rows.map(row => Object.assign(row, {
-      selected: prev.has(row.path)
-        ? (prev.get(row.path) && row.status === 'ok')
-        : (row.selected && row.status === 'ok'),
+      selected: inheritSelected(prev.get(row.path), row),  // modified
       _previewName: row.new_name,
       _previewStatus: row.status,
       _previewReason: row.reason || ''
@@ -2730,7 +2739,8 @@ function resetManualNames(){  // modified
 // modified: 「原文件名」列头排序。排序会决定序号（seq 规则）的先后顺序，
 // 所以必须走后端 preview 重算，不能只在前端重排 DOM，否则编号与显示顺序会错位。
 function sortByOldName(){  // modified
-  if($('sortBy').value === 'name'){  // modified
+  const cur = $('sortBy').value;  // modified
+  if(cur === 'name' || cur === 'name_nat'){  // modified: 两种名称序都只切升降
     S.sortDesc = !S.sortDesc;  // modified: 已按名称排，再点切换升/降序
   }else{  // modified
     $('sortBy').value = 'name';  // modified: 从其它排序切过来，先给升序
@@ -2744,7 +2754,7 @@ function syncSortUI(){  // modified
   $('sortDir').textContent = S.sortDesc ? '↓' : '↑';  // modified
   const mark = $('thOldMark');  // modified
   if(!mark) return;  // modified: 老页面缓存里没有列头标记时不能报错
-  const byName = $('sortBy').value === 'name';  // modified
+  const byName = ['name', 'name_nat'].includes($('sortBy').value);  // modified
   mark.textContent = byName ? (S.sortDesc ? '↓' : '↑') : '↕';  // modified
   mark.classList.toggle('off', !byName);  // modified
 }  // modified

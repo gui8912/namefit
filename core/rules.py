@@ -514,15 +514,23 @@ def _r_seq(stem, p, ctx):
     """
     序号。对标 KRename 的 numbering(start, steps)。
     reset_per_dir 打开后，序号在每个子目录里从 start 重新计数。
+    share_group 打开后，同主名（去扩展名）的文件共用同一个序号，
+    例如 报告.docx 与 报告.pdf 都编 01，下一个主名才编 02。
     """
     start = max(0, min(999999, _to_int(p.get('start'), 1)))
     step = max(1, min(999, _to_int(p.get('step'), 1)))
     sep = str(p.get('sep') or '_')
     pos = p.get('pos', 'prefix')
-    total = max(1, _to_int(ctx.get('total'), 1))
+    reset = bool(p.get('reset_per_dir'))
+    share = bool(p.get('share_group'))
 
-    idx = max(0, _to_int(ctx.get('dir_index'), 0)) if p.get('reset_per_dir') \
-        else max(0, _to_int(ctx.get('index'), 0))
+    if share:
+        # modified: 按「组」取号，同主名的多个文件落在同一组
+        idx = max(0, _to_int(ctx.get('group_dir_index' if reset else 'group_index'), 0))
+        total = max(1, _to_int(ctx.get('group_total_dir' if reset else 'group_total'), 1))
+    else:
+        idx = max(0, _to_int(ctx.get('dir_index' if reset else 'index'), 0))
+        total = max(1, _to_int(ctx.get('total'), 1))
     n = start + idx * step
 
     digits = max(0, min(6, _to_int(p.get('digits'), 0)))
@@ -730,7 +738,7 @@ RULES = [
     {
         'id': 'seq', 'name': '加序号前缀',
         'group': '收尾', 'default': False,
-        'desc': '按当前列表顺序编号，可设起始值与步长',
+        'desc': '按当前列表顺序编号，可设起始值与步长；同主名文件可共用序号',
         'params': [
             {'key': 'start', 'type': 'int', 'label': '起始值', 'default': 1, 'min': 0, 'max': 999999},
             {'key': 'step', 'type': 'int', 'label': '步长', 'default': 1, 'min': 1, 'max': 999},
@@ -739,6 +747,8 @@ RULES = [
             {'key': 'pos', 'type': 'select', 'label': '位置', 'default': 'prefix',
              'options': [['prefix', '加在前面'], ['suffix', '加在后面']]},
             {'key': 'reset_per_dir', 'type': 'bool', 'label': '每个子目录重新计数', 'default': False},
+            {'key': 'share_group', 'type': 'bool',  # modified: 同主名组队
+             'label': '同主名文件共用序号（.docx 与 .pdf 同号）', 'default': False},
         ], 'fn': _r_seq,
     },
     {

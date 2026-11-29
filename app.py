@@ -116,7 +116,7 @@ class Api:
                 return {'ok': False, 'error': 'enabled/params 必须是对象'}
             sort_by = payload.get('sort_by') or 'name'
             target = payload.get('target') or 'name'
-            if sort_by not in ('name', 'mtime', 'size', 'type', 'none'):
+            if sort_by not in ('name', 'name_nat', 'mtime', 'size', 'type', 'none'):  # modified: 自然序
                 return {'ok': False, 'error': '排序方式无效'}
             if target not in ('name', 'ext', 'both'):
                 return {'ok': False, 'error': '改名目标无效'}
@@ -643,7 +643,7 @@ class Api:
             return {'ok': False, 'error': 'enabled/params 必须是对象'}
         sort_by = payload.get('sort_by') or 'name'
         target = payload.get('target') or 'name'
-        if sort_by not in ('name', 'mtime', 'size', 'type', 'none'):
+        if sort_by not in ('name', 'name_nat', 'mtime', 'size', 'type', 'none'):  # modified: 自然序
             return {'ok': False, 'error': '排序方式无效'}
         if target not in ('name', 'ext', 'both'):
             return {'ok': False, 'error': '改名目标无效'}

@@ -124,6 +124,21 @@ class ParamTest(unittest.TestCase):
         out = one('seq', '报告', {'start': -20, 'digits': 2}, {'index': 0, 'total': 1})
         self.assertEqual(out, '00_报告')
 
+    def test_seq_share_group_uses_group_index(self):
+        ctx = {'index': 3, 'group_index': 1, 'total': 9,
+               'dir_index': 3, 'group_dir_index': 1, 'group_total_dir': 2,
+               'group_total': 4}
+        self.assertEqual(
+            one('seq', '报告', {'start': 1, 'digits': 0, 'share_group': True}, ctx),
+            '02_报告', '同主名组队要按组号取号')
+        self.assertEqual(
+            one('seq', '报告', {'start': 1, 'digits': 0, 'share_group': True,
+                                'reset_per_dir': True}, ctx),
+            '02_报告', '组队 + 按目录重排要用目录内组号')
+        self.assertEqual(
+            one('seq', '报告', {'start': 1, 'digits': 0}, ctx),
+            '04_报告', '不开组队时仍按文件序号')
+
 
 class ValidateTest(unittest.TestCase):
     def test_reserved_and_surrogate(self):

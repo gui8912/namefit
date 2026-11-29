@@ -8,6 +8,8 @@ const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, 'web', 'index.html'), 'utf8');
 const match = html.match(/<script>([\s\S]*?)<\/script>/);
 assert(match, '找不到前端 script');
+// modified: 自然排序选项必须在，且与「按名称」并列可选
+assert(html.includes('value="name_nat"'), '排序下拉要有「按名称（自然序）」');
 
 // 30 行迷你 DOM：够运行筛选/加载方案这些会被真实界面触发的分支。
 const elements = {};
@@ -170,6 +172,16 @@ fakeEl('kw').value = 'A';
 run('checkAll(true)');
 assert(run('_toastMsg').includes('被名称筛选隐藏'), '未说明被搜索框隐藏的行');
 fakeEl('kw').value = '';
+
+// modified: 勾选继承——「未变化」行的 false 是默认值，不是用户取消；规则改了要回到默认勾选。
+assert.strictEqual(run("inheritSelected({status:'unchanged',selected:false},{status:'ok',selected:true})"), true,
+                   '未变化行变可改后应默认勾选');
+assert.strictEqual(run("inheritSelected({status:'ok',selected:false},{status:'ok',selected:true})"), false,
+                   '用户主动取消的勾选要保留');
+assert.strictEqual(run("inheritSelected(undefined,{status:'ok',selected:true})"), true,
+                   '首次预览按服务端默认');
+assert.strictEqual(run("inheritSelected({status:'ok',selected:true},{status:'conflict',selected:false})"), false,
+                   '变成冲突就不能勾');
 
 // modified: 重新预览必须保留手工名：原来只继承 selected，改一下排序/规则就静默丢掉。
 context.fetch = async () => ({ok: true, json: async () => ({

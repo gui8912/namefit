@@ -169,6 +169,30 @@ class EngineSafetyTest(unittest.TestCase):
         self.assertEqual(rows[1]['new_name'], 'X(2).txt')
         self.assertEqual(rows[1]['status'], 'ok')
 
+    def test_natural_sort_orders_numbers(self):
+        items = [{'name': n, 'dir': self.dir, 'path': os.path.join(self.dir, n),
+                  'is_dir': False, 'size': 0, 'mtime': 0}
+                 for n in ['10.txt', '2.txt', '1.txt', 'a10', 'a2', 'a1']]
+        got = [x['name'] for x in engine.sort_items(items, 'name_nat')]
+        self.assertEqual(got, ['1.txt', '2.txt', '10.txt', 'a1', 'a2', 'a10'])
+        # 老行为保持不变：字典序仍是 1、10、2
+        self.assertEqual([x['name'] for x in engine.sort_items(items, 'name')][:3],
+                         ['1.txt', '10.txt', '2.txt'])
+
+    def test_seq_share_group_numbers_pairs_together(self):
+        for n in ['报告.docx', '报告.pdf', '附件.docx', '附件.pdf']:
+            self.make(n, 'x')
+        items, _ = engine.scan(self.dir)
+        rows = engine.build_preview(
+            items, {'seq': True},
+            {'seq': {'start': 1, 'digits': 2, 'sep': '_',
+                     'pos': 'prefix', 'share_group': True}})
+        got = {r['old_name']: r['new_name'] for r in rows}
+        self.assertEqual(got['报告.docx'], '01_报告.docx')
+        self.assertEqual(got['报告.pdf'], '01_报告.pdf')
+        self.assertEqual(got['附件.docx'], '02_附件.docx')
+        self.assertEqual(got['附件.pdf'], '02_附件.pdf')
+
     def test_parent_and_child_cannot_be_renamed_together(self):
         parent = os.path.join(self.dir, 'ＡＢＣ')
         os.makedirs(parent)
