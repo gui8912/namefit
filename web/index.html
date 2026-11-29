@@ -131,6 +131,16 @@ aside{
   border-radius:4px;padding:2px 5px;font-size:11px;line-height:1.2;flex:0 0 auto;
 }
 .histbtn:hover{color:var(--fg);border-color:var(--accent)}
+/* modified: 正则示例列表：一条一行，查找 => 替换，右侧「填入」按钮 */
+.rex-list{max-height:240px;overflow-y:auto;border:1px solid var(--line2);border-radius:6px}
+.rex{
+  display:flex;align-items:center;gap:8px;padding:6px 9px;
+  border-bottom:1px solid var(--line);font-size:11.5px;
+}
+.rex:last-child{border-bottom:none}
+.rex code{background:var(--panel2);padding:2px 5px;border-radius:4px;color:var(--fg)}
+.rex-arrow{color:var(--dim);flex:0 0 auto}
+.rex .btn{margin-left:auto;flex:0 0 auto;padding:3px 8px;font-size:11px}
 
 /* ---------- 右侧 ---------- */
 section.view{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
@@ -622,6 +632,75 @@ details.cfg .inner{padding:0 11px 11px}
   </div>
 </div>
 
+<!-- 符号清洗：强度说明 -->
+<div class="mask" id="maskCleanHelp">
+  <div class="modal" style="width:min(720px,94vw)">
+    <h3>符号清洗 · 强度说明</h3>
+    <div class="body">
+      <p style="margin:0 0 10px;color:var(--muted)">
+        三档都<b>先</b>做同一批基础处理：Windows 非法字符 <code>\ / : * ? " &lt; &gt; |</code>
+        换成 <code>-</code>；全角标点转半角（<code>（）→ ()</code>、<code>，→ ,</code>）；
+        <code>○</code> 归一成 <code>〇</code>（保住「二○二六」）；
+        带圈数字 / 几何符号 / emoji / 零宽字符一律清掉。
+      </p>
+      <table class="ftable" style="font-size:12px">
+        <thead><tr><th style="width:110px">档位</th><th>保留</th><th>删掉 / 替换</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>仅处理非法字符</b></td>
+            <td>除非法字符与控制符外<b>全部原样保留</b>，装饰符号也不动</td>
+            <td>只把 <code>\ / : * ? " &lt; &gt; |</code> 换成 <code>-</code></td>
+          </tr>
+          <tr>
+            <td><b>标准</b>（默认）</td>
+            <td>中文、字母、数字，以及 <code>- _ + ( ) [ ] { } . , ! @ # $ % ^ &amp; ~ = '</code></td>
+            <td>其余符号与表情删掉；<code>《》〈〉…·</code> 等映射为空</td>
+          </tr>
+          <tr>
+            <td><b>激进</b></td>
+            <td>只留中文、字母、数字和 <code>- _ . ( )</code>、空格</td>
+            <td>连 <code>+ [ ] { } , ! @ # $ % ^ &amp; ~ = '</code> 也删掉</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="hintline" style="margin-top:10px">
+        三档收尾都一样：连续空白并成一个，连续 <code>- _</code> 并成一个，分隔符两侧空格去掉，
+        末尾的点号与空格去掉。书名号不会映射为 <code>&lt; &gt;</code>（那是 Windows 非法字符），而是直接删除。
+      </p>
+    </div>
+    <div class="foot"><div style="flex:1"></div>
+      <button class="btn primary" onclick="closeMask('maskCleanHelp')">知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- 查找替换：正则示例（可编辑） -->
+<div class="mask" id="maskRegexExamples">
+  <div class="modal" style="width:min(780px,95vw)">
+    <h3>正则示例 · 可编辑</h3>
+    <div class="body">
+      <div style="margin-bottom:9px;color:var(--muted)">
+        每行一条，格式 <code>查找 =&gt; 替换为</code>；点「复制」把查找串填进输入框。
+        可随意增删自己的例子，保存后记在浏览器本地，下次打开还在。
+      </div>
+      <textarea id="regexExamplesText" class="ai-ins" style="min-height:150px" spellcheck="false"
+        oninput="renderRegexExampleList()" placeholder="(\d{4})-(\d{2}) => $1年$2月"></textarea>
+      <p class="hintline" id="regexExamplesHint"></p>
+      <div id="regexExampleList" class="rex-list"></div>
+      <p class="hintline" style="margin-top:8px">
+        替换串支持 <code>$1</code> / <code>\1</code> 捕获组与 <code>${name}</code> 具名分组。
+        只想删空格：查找填一个空格、替换为留空。
+      </p>
+    </div>
+    <div class="foot">
+      <button class="btn ghost" onclick="restoreRegexExamples()">恢复内置示例</button>
+      <div style="flex:1"></div>
+      <button class="btn ghost" onclick="closeMask('maskRegexExamples')">取消</button>
+      <button class="btn primary" onclick="saveRegexExamples()">保存示例</button>
+    </div>
+  </div>
+</div>
+
 <!-- 管理筛选器 -->
 <div class="mask" id="maskFilters">
   <div class="modal" style="width:min(780px,95vw)">
@@ -1059,7 +1138,10 @@ function renderRules(){
 
   box.querySelectorAll('[data-act]').forEach(b => {
     b.addEventListener('click', e => {
-      if(e.target.dataset.act === 'edit_noise') openNoise();
+      const act = e.target.dataset.act;  // modified
+      if(act === 'edit_noise') openNoise();  // modified
+      else if(act === 'help_clean') openMask('maskCleanHelp');  // modified
+      else if(act === 'regex_examples') openRegexExamples();  // modified
     });
   });
 
@@ -2235,6 +2317,99 @@ async function restoreNoise(){
     if(S.root) await preview();
   }catch(e){ toast('恢复清理库失败：' + e.message, 'err'); }
 }
+
+/* ---------------- 正则示例：可编辑，存浏览器本地 ---------------- */
+const REGEX_EXAMPLES_KEY = 'rename-regex-examples-v1';  // modified
+
+// modified: 内置例子；格式「查找 => 替换为」，=> 后面的空格属于替换值本身时保留
+const DEFAULT_REGEX_EXAMPLES = [  // modified
+  '(\\d{4})-(\\d{2})-(\\d{2}) => $1年$2月$3日',  // modified
+  '^ => 【加急】',  // modified
+  '$ => _已核对',  // modified
+  '\\s+ => _',  // modified
+  'IMG_(\\d+) => 照片$1',  // modified
+  '^(第)([一二三四五六七八九十]+)(章) => $1$2$3',  // modified
+  '(.*)副本$ => $1',  // modified
+  '[【\\[]([^【\\]]+)[】\\]] => $1',  // modified
+  '(\\d+)\\.(.*) => $1_$2',  // modified
+  '一个空格 => （替换为留空：删空格）'  // modified: 展示用法，非可直接套用
+];  // modified
+
+function loadRegexExamples(){  // modified
+  try{  // modified
+    const raw = localStorage.getItem(REGEX_EXAMPLES_KEY);  // modified
+    if(raw){  // modified
+      const arr = JSON.parse(raw);  // modified
+      if(Array.isArray(arr)) return arr.filter(x => typeof x === 'string');  // modified
+    }  // modified
+  }catch(e){}  // modified
+  return DEFAULT_REGEX_EXAMPLES.slice();  // modified
+}  // modified
+
+function regexExampleLines(){  // modified
+  return $('regexExamplesText').value.split('\n').map(x => x.trim()).filter(Boolean);  // modified
+}  // modified
+
+// modified: 文本框下方列出可点选的例子；边编辑边刷新，所见即所得
+function renderRegexExampleList(){  // modified
+  const box = $('regexExampleList');  // modified
+  if(!box) return;  // modified
+  const lines = regexExampleLines();  // modified
+  box.innerHTML = lines.map((line, i) => {  // modified
+    const iSep = line.indexOf('=>');  // modified
+    const pat = iSep < 0 ? line : line.slice(0, iSep).trim();  // modified
+    const rep = iSep < 0 ? '' : line.slice(iSep + 2).trim();  // modified
+    return `<div class="rex"><code>${esc(pat)}</code><span class="rex-arrow">→</span>`  // modified
+      + `<code>${esc(rep || '（留空）')}</code>`  // modified
+      + `<button class="btn sm ghost" onclick="useRegexExample(${i})">填入</button></div>`;  // modified
+  }).join('') || '<div class="hintline">还没有示例，在上面文本框里加几行。</div>';  // modified
+  updateRegexExamplesHint();  // modified
+}  // modified
+
+function openRegexExamples(){  // modified
+  $('regexExamplesText').value = loadRegexExamples().join('\n');  // modified
+  renderRegexExampleList();  // modified
+  openMask('maskRegexExamples');  // modified
+}  // modified
+
+function updateRegexExamplesHint(){  // modified
+  const n = regexExampleLines().length;  // modified
+  $('regexExamplesHint').textContent = '当前共 ' + n + ' 条示例。';  // modified
+}  // modified
+
+function saveRegexExamples(){  // modified
+  const lines = regexExampleLines();  // modified
+  try{ localStorage.setItem(REGEX_EXAMPLES_KEY, JSON.stringify(lines)); }catch(e){}  // modified
+  closeMask('maskRegexExamples');  // modified
+  toast('已保存 ' + lines.length + ' 条正则示例', 'ok');  // modified
+}  // modified
+
+function restoreRegexExamples(){  // modified
+  if(!confirm('恢复为内置示例？你自己加的会被覆盖。')) return;  // modified
+  $('regexExamplesText').value = DEFAULT_REGEX_EXAMPLES.join('\n');  // modified
+  renderRegexExampleList();  // modified
+  toast('已载入内置示例，记得点「保存示例」', 'ok');  // modified
+}  // modified
+
+// modified: 点「填入」→ 把这条的查找/替换写进规则参数并启用，不用手工抄
+function useRegexExample(idx){  // modified
+  const line = regexExampleLines()[idx];  // modified
+  if(!line) return;  // modified
+  const i = line.indexOf('=>');  // modified
+  if(i < 0){ toast('这行缺少「=>」，请按「查找 => 替换为」格式写', 'err'); return; }  // modified
+  const pattern = line.slice(0, i).trim();  // modified
+  const repl = line.slice(i + 2).trim();  // modified
+  if(!pattern){ toast('「=>」左边是空的，没东西可填', 'err'); return; }  // modified
+  S.params.regex = S.params.regex || {};  // modified
+  S.params.regex.pattern = pattern;  // modified
+  S.params.regex.repl = (repl === '（留空）' || repl === '（替换为留空：删空格）') ? '' : repl;  // modified
+  S.enabled.regex = true;  // modified: 填了例子就顺手启用这条规则
+  renderRules();  // modified: 重绘规则卡片，让新值和开关回显
+  saveUiState();  // modified
+  closeMask('maskRegexExamples');  // modified
+  schedulePreview();  // modified
+  toast('已填入示例，可继续修改后生成预览', 'ok');  // modified
+}  // modified
 
 /* ---------------- 筛选器（参照 Everything 的分类） ---------------- */
 const FILTER_KEY = 'rename-filters-v1';  // modified

@@ -394,6 +394,30 @@ assert.strictEqual(
          'datalist 要带上历史项');
   context.localStorage.removeItem('rename-text-history-v1');
 
+  // modified: 正则示例 —— 内置非空、可编辑存盘、恢复默认、「填入」写回规则参数。
+  assert(run('DEFAULT_REGEX_EXAMPLES.length') >= 5, '内置示例要够用');
+  assert(run("DEFAULT_REGEX_EXAMPLES.every(x => x.includes('=>'))"), '每条都要有 =>');
+  context.localStorage.removeItem('rename-regex-examples-v1');
+  assert.deepStrictEqual(Array.from(run('loadRegexExamples()')),
+                         Array.from(run('DEFAULT_REGEX_EXAMPLES')), '无存档时用内置示例');
+  fakeEl('regexExamplesText').value = '我的正则 => 我的替换\n\n  \\d+ => 数字  ';
+  assert.strictEqual(run('regexExampleLines().length'), 2, '空行要忽略');
+  assert.deepStrictEqual(Array.from(run('regexExampleLines()')),
+                         ['我的正则 => 我的替换', '\\d+ => 数字'], '首尾空格要去掉');
+  run('saveRegexExamples()');
+  assert(run("loadRegexExamples()[0]"), '我的正则 => 我的替换', '保存后要读回');
+  // 填入第 0 条：查找/替换写进 S.params.regex，并启用规则
+  run('renderRules=()=>{}; saveUiState=()=>{}; schedulePreview=()=>{}; closeMask=()=>{}; toast=()=>{};');
+  run(`S.params = {}; S.enabled.regex = false; useRegexExample(0);`);
+  assert.strictEqual(run('S.params.regex.pattern'), '我的正则', '填入查找串');
+  assert.strictEqual(run('S.params.regex.repl'), '我的替换', '填入替换串');
+  assert.strictEqual(run('S.enabled.regex'), true, '填入后要启用规则');
+  // 「留空」占位要还原成空替换串，不能把提示文字写进文件名
+  fakeEl('regexExamplesText').value = 'aaaa => （留空）';
+  run(`S.params = {}; useRegexExample(0);`);
+  assert.strictEqual(run('S.params.regex.repl'), '', '留空占位应还原为空串');
+  context.localStorage.removeItem('rename-regex-examples-v1');
+
   // modified: 空格 / 换行 / 逗号 / 顿号 / 分号都算分隔符，与后端一致。
   assert.strictEqual(run("wordsFromText('训练营 新版\\n第一部分,副本、临时;终稿').length"), 6);
   assert.strictEqual(run("wordsFromText('   ').length"), 0);

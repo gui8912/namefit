@@ -618,6 +618,7 @@ RULES = [
         'id': 'regex', 'name': '查找替换 / 正则',
         'group': '替换', 'default': False,
         'desc': 'PowerRename 式查找替换，支持正则与 $1 捕获组',
+        'action': {'type': 'regex_examples', 'label': '正则示例'},  # modified: 可编辑的常用正则例子
         'params': [
             {'key': 'pattern', 'type': 'text', 'label': '查找', 'default': ''},
             {'key': 'repl', 'type': 'text', 'label': '替换为', 'default': ''},
@@ -639,6 +640,7 @@ RULES = [
         'id': 'clean', 'name': '符号清洗',
         'group': '清洗', 'default': True,
         'desc': '剔除全角特殊符号与表情，统一分隔符',
+        'action': {'type': 'help_clean', 'label': '强度说明'},  # modified: 弹窗逐档说明清洗范围
         'params': [
             {'key': 'level', 'type': 'select', 'label': '强度', 'default': 'normal',
              'options': [['off', '仅处理非法字符'], ['normal', '标准'], ['aggressive', '激进（只留中英文数字）']]},
