@@ -455,6 +455,15 @@ assert.strictEqual(
   const spaceParsed = run("parseRegexExample('一个空格 => （替换为留空：删空格；第九章 第一部分 → 第九章第一部分）')");
   assert.strictEqual(spaceParsed.pattern, ' ', '「一个空格」占位要还原真空格');
   assert.strictEqual(spaceParsed.repl, '', '占位说明要还原成空替换');
+  // modified: 公文示例的对比文字本身含全角括号，解析器不能把它切碎
+  const govLine = "(〔\\d{4}〕\\d+号)（([^（）]+)）$ => $1$2（桂药监党〔2026〕8号（关于调整局领导分工的通知） → 桂药监党〔2026〕8号关于调整局领导分工的通知）";
+  const govParsed = run('parseRegexExample(' + JSON.stringify(govLine) + ')');
+  assert.strictEqual(govParsed.pattern, '(〔\\d{4}〕\\d+号)（([^（）]+)）$',
+                     '模式里的全角括号要完整保留');
+  assert.strictEqual(govParsed.repl, '$1$2', '替换串不能被对比文字污染');
+  assert(govParsed.demo.includes('（关于调整局领导分工的通知）'),
+         '对比文字里的全角括号要完整保留');
+  assert(run('DEFAULT_REGEX_EXAMPLES.length') >= 11, '公文去括号示例要在内置列表里');
   // 列表要显示对比、且「填入」用的索引仍对得上
   fakeEl('regexExamplesText').value = 'aaaa => bb（甲 → 乙）\ncc => dd';
   run('renderRegexExampleList()');

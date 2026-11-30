@@ -685,10 +685,9 @@ details.cfg .inner{padding:0 11px 11px}
       <p style="margin:0 0 10px;color:var(--muted)">
         <b>仅处理非法字符</b>档单独提前返回：只把 Windows 非法字符
         <code>\ / : * ? " &lt; &gt; |</code> 和控制符换成 <code>-</code>，其余一律原样不动。
-        <b>标准 / 激进</b>两档才共用这批基础处理：全角标点转半角
-        （<code>（）→ ()</code>、<code>，→ ,</code>）、<code>○</code> 归一成 <code>〇</code>
+        <b>标准 / 激进</b>两档才共用这批基础处理：<code>○</code> 归一成 <code>〇</code>
         （保住「二○二六」）、带圈数字 / 几何符号 / emoji / 零宽字符清掉、
-        非法字符换成 <code>-</code>。
+        非法字符换成 <code>-</code>。全角标点默认<b>不转半角</b>，见下方「保留中文标点」。
       </p>
       <table class="ftable" style="font-size:12px">
         <thead><tr><th style="width:110px">档位</th><th>保留</th><th>删掉 / 替换</th></tr></thead>
@@ -700,12 +699,14 @@ details.cfg .inner{padding:0 11px 11px}
           </tr>
           <tr>
             <td><b>标准</b>（默认）</td>
-            <td>中文、字母、数字，以及 <code>- _ + ( ) [ ] { } . , ! @ # $ % ^ &amp; ~ = '</code></td>
-            <td>其余符号与表情删掉；<code>《》〈〉…·</code> 等映射为空</td>
+            <td>中文、字母、数字，以及 <code>- _ + ( ) [ ] { } . , ! @ # $ % ^ &amp; ~ = '</code>，
+                默认还保留<b>中文标点</b>（见下）</td>
+            <td>其余符号与表情删掉；关掉「保留中文标点」后 <code>《》〈〉…·</code> 等才映射为空</td>
           </tr>
           <tr>
             <td><b>激进</b></td>
-            <td>只留中文、字母、数字和 <code>- _ . ( )</code>、空格 —— <b>小数点保留</b></td>
+            <td>只留中文、字母、数字和 <code>- _ . ( )</code>、空格 —— <b>小数点保留</b>；
+                默认还保留<b>中文标点</b></td>
             <td>连 <code>+ [ ] { } , ! @ # $ % ^ &amp; ~ = '</code> 也删掉</td>
           </tr>
         </tbody>
@@ -713,7 +714,19 @@ details.cfg .inner{padding:0 11px 11px}
       <p class="hintline" style="margin-top:10px">
         标准 / 激进两档收尾：连续空白并成一个，连续 <code>- _</code> 并成一个，
         分隔符两侧空格去掉，末尾的点号与空格去掉（仅处理非法字符档不做收尾）。
-        书名号不会映射为 <code>&lt; &gt;</code>（那是 Windows 非法字符），而是直接删除。
+        关掉「保留中文标点」后，书名号也不会映射为 <code>&lt; &gt;</code>（那是 Windows 非法字符），
+        而是直接删除。
+      </p>
+      <p style="margin:10px 0 0;color:var(--muted);font-size:12px">
+        <b>保留中文标点</b>（规则卡片里的勾选框，默认勾上）：
+        <code>，。！？、；：（）〔〕【】《》「」…·～—</code> 等全角标点是中文规范写法，
+        标准 / 激进两档都原样留下，<b>不转成半角、也不删除</b>。取消勾选才回到旧行为
+        （<code>（）→ ()</code>、<code>，→ ,</code>、书名号删掉）。
+        这对公文名尤其重要：<code>桂药监党〔2026〕8号</code> 的 <code>〔〕</code>、
+        间隔号 <code>·</code> 一旦转半角或被删，文号就散了；全角 <code>：？</code>
+        转成半角还会撞上 Windows 非法字符被改成 <code>-</code>。
+        全角空格、全角连字符 <code>－</code>、箭头 <code>→</code> 和 <code>★◆</code>
+        等装饰符号不算标点，仍按原规则转半角或清掉。
       </p>
       <p class="hintline" style="margin-top:6px">
         <b>小数点</b>：三档都保留中间的 <code>.</code>，所以 <code>01.序言</code> 原样不变、
@@ -2474,6 +2487,10 @@ const DEFAULT_REGEX_EXAMPLES = [  // modified
   '(.*)副本$ => $1（报告副本 → 报告）',  // modified
   '[【\\[]([^【\\]]+)[】\\]] => $1（【通知】 → 通知）',  // modified
   '(\\d+)\\.(.*) => $1_$2（01.序言 → 01_序言）',  // modified
+  // modified: 公文常见写法「文号（标题）」，规范名要去掉外层括号壳、保留标题文字。
+  // 用文号锚定 + [^（）]+ 限定，只命中「文号后单个括号组且到结尾」，
+  // 不会误伤「关于印发的通知（试行）」这种标题自带的括注。
+  '(〔\\d{4}〕\\d+号)（([^（）]+)）$ => $1$2（桂药监党〔2026〕8号（关于调整局领导分工的通知） → 桂药监党〔2026〕8号关于调整局领导分工的通知）',  // modified
   '一个空格 => （替换为留空：删空格；第九章 第一部分 → 第九章第一部分）'  // modified
 ];  // modified
 
@@ -2481,8 +2498,18 @@ const DEFAULT_REGEX_EXAMPLES = [  // modified
 function parseRegexExample(line){  // modified
   let s = String(line || '').trim();  // modified
   let demo = '';  // modified
-  const m = s.match(/（([^（）]*→[^（）]*)）\s*$/);  // modified
-  if(m){ demo = m[1].trim(); s = s.slice(0, m.index).trim(); }  // modified
+  // modified: 行尾「（原名 → 新名）」的剥离改为从「=>」右侧定位。
+  // 旧写法 /（([^（）]*→[^（）]*)）$/ 要求对比里不能有全角括号，
+  // 公文名「桂药监党〔2026〕8号（关于…）」这类示例会被切错。
+  const sep = s.indexOf('=>');  // modified
+  if(sep >= 0){  // modified
+    const after = s.slice(sep + 2);  // modified
+    const open = after.indexOf('（');  // modified
+    if(open >= 0 && s.endsWith('）') && after.slice(open).includes('→')){  // modified
+      demo = after.slice(open + 1, -1).trim();  // modified
+      s = (s.slice(0, sep + 2) + after.slice(0, open)).trim();  // modified
+    }  // modified
+  }  // modified
   const i = s.indexOf('=>');  // modified
   if(i < 0) return {pattern:'', repl:'', demo, raw:line};  // modified
   let pattern = s.slice(0, i).trim();  // modified

@@ -67,6 +67,30 @@ class CleanBoundaryTest(unittest.TestCase):
                          '会议记录10-30')
         self.assertEqual(one('clean', 'a|b方案', {'level': 'normal'}), 'a-b方案')
 
+    # modified: 中文全角标点是规范写法，默认不转半角；关掉开关才回到旧行为
+    def test_keep_cjk_punct_default_on(self):
+        name = '桂药监党〔2026〕8号（关于调整局领导分工的通知）'
+        for lv in ('off', 'normal', 'aggressive'):
+            self.assertEqual(one('clean', name, {'level': lv}), name, lv)
+        # 顿号、书名号、间隔号、间隔点同样要留住
+        self.assertEqual(one('clean', '约翰·史密斯，通知【草稿】《试行》', {'level': 'normal'}),
+                         '约翰·史密斯，通知【草稿】《试行》')
+
+    def test_keep_cjk_punct_can_be_turned_off(self):
+        # 关掉后回到旧行为：（）转半角、〔〕与·被删
+        out = one('clean', '桂药监党〔2026〕8号（关于分工的通知）',
+                  {'level': 'normal', 'keep_cjk_punct': False})
+        self.assertEqual(out, '桂药监党20268号(关于分工的通知)')
+        self.assertEqual(one('clean', '报告（试行）',
+                            {'level': 'aggressive', 'keep_cjk_punct': False}),
+                         '报告(试行)')
+
+    def test_cjk_punct_not_mistaken_for_decor_or_illegal(self):
+        # 全角冒号/问号若转成半角会撞上 Windows 非法字符，保留反而更安全
+        self.assertEqual(one('clean', '会议：纪要？', {'level': 'normal'}), '会议：纪要？')
+        # 装饰符仍要清掉，不在中文标点集合里
+        self.assertEqual(one('clean', '报告★重点', {'level': 'normal'}), '报告重点')
+
     def test_slash_date_not_glued(self):
         enabled = rules.default_enabled()
         p = rules.default_params()

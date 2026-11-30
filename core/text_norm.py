@@ -132,6 +132,19 @@ PUNCT_MAP = {
     '←': '-', '↑': '', '↓': '', '　': ' ',
 }
 
+# 中文标点（GB/T 15834 常见全角标点）。「保留中文标点」开关打开时，
+# 这些字符既不转半角、也不当装饰符删掉，原样留在文件名里。
+# 中文行文里全角括号、顿号、书名号等本身就是规范写法；尤其「：」「？」转成
+# 半角后还会撞上 Windows 非法字符被改成 -，保留全角反而更安全。
+# 全角空格（U+3000）、全角连字符「－」以及 ★◆→ 等装饰符号不在此集合，
+# 仍按原来的规则转半角或清掉。
+CJK_PUNCT = frozenset(
+    '，。！？；：、'
+    '“”‘’「」『』'
+    '（）［］｛｝【】《》〈〉〔〕〖〗'
+    '—–―…·～'
+)
+
 # 文件名里允许保留的符号（半角）
 KEEP_SYMBOLS = set('-_ +()[]{}.,!@#$%^&~=\'')
 # 注意：Windows 非法字符 \ / : * ? " < > | 单独处理
@@ -178,12 +191,15 @@ def is_cjk(ch):
 _WIN_ILLEGAL = set('\\/:*?"<>|')
 
 
-def clean_symbols(text, level='normal'):
+def clean_symbols(text, level='normal', keep_cjk_punct=False):
     """
     符号清洗。
-      off       只把 Windows 非法字符换成 -，其余（含装饰字符）一律不动
-      normal    全角标点转半角、去掉装饰性符号、合并多余分隔符
-      aggressive 只保留中文 + 字母数字 + - _ . ( )
+      off          只把 Windows 非法字符换成 -，其余（含装饰字符）一律不动
+      normal       全角标点转半角、去掉装饰性符号、合并多余分隔符
+      aggressive   只保留中文 + 字母数字 + - _ . ( )
+
+    keep_cjk_punct=True 时，CJK_PUNCT 里的中文标点在上述各档都原样保留，
+    既不映射成半角，也不被白名单过滤掉（off 档本来就不动，无影响）。
     """
     if level == 'off':
         # 最小干预。装饰字符是否清理由用户选 normal/aggressive 决定，off 不擅自删
@@ -194,12 +210,17 @@ def clean_symbols(text, level='normal'):
     # 先归一成汉字"〇"，后续逻辑自然就能保住它。
     text = text.replace('○', '〇')
 
-    # 装饰性字符一律清掉（所有档位都清：①、★、emoji 在文件名里没有语义）
-    text = ''.join(ch for ch in text if not is_decor_char(ch))
+    # 装饰性字符一律清掉（①、★、emoji 在文件名里没有语义）。
+    # modified: 开了「保留中文标点」时豁免 CJK_PUNCT，防止以后往集合里加字符被误删。
+    text = ''.join(ch for ch in text
+                   if (keep_cjk_punct and ch in CJK_PUNCT) or not is_decor_char(ch))
 
     out = []
     for ch in text:
-        if ch in PUNCT_MAP:
+        # modified: 中文标点保留优先于 PUNCT_MAP 映射，否则（）会被转成 ()
+        if keep_cjk_punct and ch in CJK_PUNCT:
+            out.append(ch)
+        elif ch in PUNCT_MAP:
             out.append(PUNCT_MAP[ch])
         else:
             out.append(ch)
@@ -212,7 +233,10 @@ def clean_symbols(text, level='normal'):
     if level == 'aggressive':
         kept = []
         for ch in text:
-            if is_cjk(ch):
+            # modified: 激进档白名单只有半角 ()，中文标点要显式放行
+            if keep_cjk_punct and ch in CJK_PUNCT:
+                kept.append(ch)
+            elif is_cjk(ch):
                 kept.append(ch)
             elif ch.isdigit() or ('a' <= ch <= 'z') or ('A' <= ch <= 'Z'):
                 kept.append(ch)
@@ -226,7 +250,10 @@ def clean_symbols(text, level='normal'):
         # normal：删掉剩下的符号类字符（保留字母、数字、常用连接符）
         kept = []
         for ch in text:
-            if ch.isalnum() or is_cjk(ch):
+            # modified: 中文标点不进 KEEP_SYMBOLS，也要显式放行
+            if keep_cjk_punct and ch in CJK_PUNCT:
+                kept.append(ch)
+            elif ch.isalnum() or is_cjk(ch):
                 kept.append(ch)
             elif ch in KEEP_SYMBOLS:
                 kept.append(ch)

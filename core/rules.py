@@ -458,7 +458,9 @@ def _r_noise(stem, p, ctx):
 
 def _r_clean(stem, p, ctx):
     level = p.get('level', 'normal')
-    out = text_norm.clean_symbols(stem, level)
+    # modified: 默认保留中文全角标点（，。！？（）《》…），取消勾选才转半角
+    out = text_norm.clean_symbols(stem, level,
+                                  keep_cjk_punct=p.get('keep_cjk_punct', True))
     # 符号全被清掉（如 ★、---）时必须退回原名，否则产生空主名
     return out or stem
 
@@ -683,6 +685,9 @@ RULES = [
         'params': [
             {'key': 'level', 'type': 'select', 'label': '强度', 'default': 'normal',
              'options': [['off', '仅处理非法字符'], ['normal', '标准'], ['aggressive', '激进（只留中英文数字）']]},
+            # modified: 中文全角标点是规范写法，默认不转半角；关掉才回到旧行为
+            {'key': 'keep_cjk_punct', 'type': 'bool',
+             'label': '保留中文标点（，。！？（）等不转半角）', 'default': True},
         ], 'fn': _r_clean,
     },
     {
