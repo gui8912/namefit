@@ -63,17 +63,20 @@ header{
 main{flex:1;display:flex;min-height:0}
 
 /* ---------- 标签页（文件 / 照片 / 音乐） ---------- */
-/* modified: 挪进标题行，做成紧凑的分段按钮，不再单独占一行 */
+/* modified: 挪进标题行，做成紧凑的分段按钮，不再单独占一行。
+   加淡蓝外框与浅蓝选中底色，让它在深色标题栏上能一眼看到。 */
 .tabbar{
   display:flex;gap:1px;flex:0 0 auto;align-items:center;
-  padding:2px;margin:0 4px;border-radius:6px;background:#10131a;
+  padding:2px;margin:0 6px;border-radius:6px;
+  background:rgba(76,141,255,.07);
+  border:1px solid rgba(76,141,255,.30);
 }
 .tab{
   background:transparent;border:none;border-radius:4px;
-  color:var(--muted);font-size:11.5px;line-height:1.4;padding:3px 9px;cursor:pointer;
+  color:#93a7c6;font-size:11.5px;line-height:1.4;padding:3px 9px;cursor:pointer;
 }
-.tab:hover{color:var(--fg)}
-.tab.on{color:var(--fg);background:var(--panel2);font-weight:600}
+.tab:hover{color:#cfe0ff;background:rgba(76,141,255,.12)}
+.tab.on{color:#dbe8ff;background:rgba(76,141,255,.26);font-weight:600}
 .tabhost{flex:1;display:flex;flex-direction:column;min-height:0}
 .tabpane{flex:1;min-height:0;display:flex}
 .tabpane[hidden]{display:none}
