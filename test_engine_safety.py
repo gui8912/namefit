@@ -382,6 +382,23 @@ class EngineSafetyTest(unittest.TestCase):
         self.assertIn('子目录', [i['name'] for i in items3])
         self.assertNotIn('年报.pdf', [i['name'] for i in items3])
 
+    def test_scan_skips_nas_junk_dirs(self):  # modified
+        """A2：回收站、快照、缩略图库不参与扫描，递归与不递归都要跳过。"""
+        self.make('正常.txt', 'x')
+        for d in ('#recycle', '@eaDir', '@Recently-Snapshot', '.Trash-1000'):
+            sub = os.path.join(self.dir, d)
+            os.makedirs(sub, exist_ok=True)
+            with open(os.path.join(sub, '旧文件.txt'), 'w') as f:
+                f.write('x')
+        items, _ = engine.scan(self.dir, include_dirs=True)
+        names = [i['name'] for i in items]
+        self.assertIn('正常.txt', names)
+        for d in ('#recycle', '@eaDir', '@Recently-Snapshot', '.Trash-1000'):
+            self.assertNotIn(d, names, '不递归时也要跳过 ' + d)
+        items2, _ = engine.scan(self.dir, recursive=True, include_dirs=True)
+        self.assertEqual([i['name'] for i in items2], ['正常.txt'],
+                         '递归时这些目录里的文件也不能进清单')
+
     def test_dir_only_lists_only_directories(self):  # modified
         """筛选器「文件夹」：只列目录，且不影响默认扫描行为。"""  # modified
         self.make('a.txt', 'x')  # modified

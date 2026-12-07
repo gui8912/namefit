@@ -548,6 +548,29 @@ assert.strictEqual(
   assert(dl[1][1].includes('D:\\x\\新.txt'), '撤销脚本从新名回到旧名');
   assert(dl[1][1].includes('D:\\x\\旧.txt'), '撤销脚本要含原路径');
 
+  // modified: A1 导出主名 → 外部编辑器改 → 单列粘回，形成闭环
+  run(`S.rows = [
+    {id:'s1', old_name:'旧甲.txt', new_name:'新甲.txt', dir:'D:/x', ext:'.txt', status:'ok', selected:true},
+    {id:'s2', old_name:'旧乙.pdf', new_name:'旧乙.pdf', dir:'D:/x', ext:'.pdf', status:'ok', selected:true}
+  ]; toast=()=>{};`);
+  assert.strictEqual(run('stemOf(S.rows[0])'), '新甲', '主名要去掉扩展名');
+  assert.strictEqual(run('stemOf(S.rows[1])'), '旧乙', '未改名的也要取主名');
+  // downloadText 已被上一个用例换成桩，这里同样从 _dl 取（BOM/CRLF 由 downloadText 自身负责）
+  run('globalThis._dl = [];');
+  run('exportStems()');
+  const dlStems = context._dl;
+  assert.strictEqual(dlStems.length, 1, '要下载一个文件');
+  assert.deepStrictEqual(dlStems[0][1].split('\n'), ['新甲', '旧乙'],
+                         '一行一个主名，顺序与勾选一致');
+  // 单列粘回 + 按顺序对应：扩展名要沿用原来的
+  run(`renderRows=()=>{}; updateStatFromRows=()=>{}; closeMask=()=>{}; revalidateRows=()=>{};`);
+  fakeEl('impText').value = '改后甲\n改后乙';
+  fakeEl('impByOrder').checked = true;
+  run('applyImport()');
+  assert.strictEqual(run('S.rows[0].new_name'), '改后甲.txt', '单列要补回原扩展名');
+  assert.strictEqual(run('S.rows[1].new_name'), '改后乙.pdf', '单列要按顺序对应第二个');
+  assert.strictEqual(run('S.rows[0].reason'), '来自对照表', '要标记来源');
+
   // modified: 筛选器（参照 Everything）：默认分类齐全、按类型填「只包含」。
   assert(run('DEFAULT_FILTERS.length') >= 8, '至少 8 个内置筛选器');
   assert.strictEqual(

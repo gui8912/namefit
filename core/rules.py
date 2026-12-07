@@ -11,6 +11,7 @@
 """
 
 import os
+import random
 import re
 import unicodedata  # modified: NFC 匹配 —— 只用于比较，不改落盘码位
 
@@ -621,9 +622,32 @@ def _r_template(stem, p, ctx):
                  lambda m: _slice_val(vals.get(m.group(1), ''), m.group(2), m.group(3)), out)
     out = re.sub(r'\{(\w+)\[(-?\d+)\]\}',
                  lambda m: _char_at(vals.get(m.group(1), ''), m.group(2)), out)
+
+    # modified: 参数化变量必须在普通 {parent} / {rand} 替换之前处理，
+    # 否则 {parent:2} 会先被当成 {parent} 换成父目录名，尾巴 ":2}" 留在名字里。
+    parents = ctx.get('parents') or []
+
+    def _parent_at(n):
+        i = _to_int(n, 1) - 1
+        return parents[i] if 0 <= i < len(parents) else ''
+
+    out = re.sub(r'\{parent:(\d+)\}', lambda m: _parent_at(m.group(1)), out)
+    # modified: 随机占位符——批量造唯一名/脱敏样本用。每次预览都会重新生成，
+    # 执行的是预览里那一次的结果；想换一批就再点一次预览。
+    out = re.sub(r'\{rand(?::(\d+))?\}',
+                 lambda m: _rand_chars(m.group(1), '0123456789'), out)
+    out = re.sub(r'\{rand_alpha(?::(\d+))?\}',
+                 lambda m: _rand_chars(m.group(1), 'abcdefghijklmnopqrstuvwxyz'), out)
+
     for k, v in vals.items():
         out = out.replace('{%s}' % k, str(v))
     return out or stem
+
+
+def _rand_chars(n, alphabet, default_len=4):
+    """生成 n 个随机字符，长度限制 1~12，防止模板写 {rand:9999} 生成超长文件名。"""
+    k = max(1, min(12, _to_int(n, default_len)))
+    return ''.join(random.choice(alphabet) for _ in range(k))
 
 
 # ============================================================
@@ -794,8 +818,8 @@ RULES = [
     {
         'id': 'template', 'name': '整名模板',
         'group': '收尾', 'default': False,
-        'desc': '用模板彻底重写。变量 {name} {old} {date} {seq} {ext} {parent} {mtime} '
-                '{ctime} {year} {size}，子串 {name[0:4]} {name[-3:]}',
+        'desc': '用模板彻底重写。变量 {name} {old} {date} {seq} {ext} {parent} {parent:2} '
+                '{mtime} {ctime} {year} {size} {rand:4} {rand_alpha:4}，子串 {name[0:4]} {name[-3:]}',
         'params': [
             {'key': 'template', 'type': 'text', 'label': '模板', 'default': '{date}_{name}'},
         ], 'fn': _r_template,

@@ -273,6 +273,26 @@ def name_matches_filters(name, include='', exclude=''):
     return True
 
 
+# NAS 与系统自带的「非用户内容」目录：回收站、快照、缩略图库、索引库。
+# 递归和不递归两条扫描路径都要跳过——否则不递归扫描时回收站会直接出现在清单里。
+# 名字统一小写比较；这些目录即使勾了「包含文件夹」也不列出，避免误改。
+_JUNK_DIRS = {
+    '$recycle.bin', 'system volume information',        # Windows 回收站 / 卷信息
+    'recovery', 'windows.old',                          # 恢复分区目录
+    '#recycle', '#snapshot', '#recyclebin',             # 群晖 / 飞牛 回收站与快照
+    '@recycle', '@recently-snapshot',                   # QNAP 回收站与快照
+    '@eadir', '@tmp', '@appstore', '@database',         # 群晖缩略图与索引
+    '@appdata', '@appcache',                            # UGOS 等 NAS 的系统区
+    '.trash', '.trashes', '.trash-1000', '.trash-0',     # Linux / macOS 回收站
+    '.@__thumb', '@thumbnail', 'thumbnails',            # QNAP / 通用缩略图库
+}
+
+
+def _is_junk_dir(name):
+    """是否为应跳过的系统/回收站类目录名。"""
+    return str(name or '').strip().lower() in _JUNK_DIRS
+
+
 def scan(root, recursive=False, include_dirs=False, keyword='', include='', exclude='',
          dir_only=False):
     cfg = load_config()
@@ -316,8 +336,9 @@ def scan(root, recursive=False, include_dirs=False, keyword='', include='', excl
 
     if recursive:
         for cur, dirs, files in os.walk(root):
+            # modified: 回收站/快照/缩略图库统一走 _is_junk_dir，不再只认 Windows 两个名字
             dirs[:] = [d for d in dirs
-                       if d not in ('$RECYCLE.BIN', 'System Volume Information')
+                       if not _is_junk_dir(d)
                        and not _is_reparse_dir(os.path.join(cur, d))]
             for d in sorted(dirs):
                 p = os.path.join(cur, d)
@@ -343,6 +364,9 @@ def scan(root, recursive=False, include_dirs=False, keyword='', include='', excl
                 if e.is_dir(follow_symlinks=False):
                     if not include_dirs:
                         continue
+                    # modified: 不递归时同样跳过回收站/快照，与递归分支保持一致
+                    if _is_junk_dir(e.name):
+                        continue
                     if _is_reparse_dir(e.path):
                         continue
                     st = e.stat(follow_symlinks=False)
@@ -360,6 +384,25 @@ def scan(root, recursive=False, include_dirs=False, keyword='', include='', excl
 # ============================================================
 # 预览
 # ============================================================
+
+def _parent_parts(path, depth=8):
+    """
+    从近到远的各级目录名，供模板 {parent:N} 取用。
+    不含盘符本身（D: 不算一级），也不越过盘符。
+    """
+    out = []
+    p = os.path.normpath(path or '')
+    while p and len(out) < depth:
+        base = os.path.basename(p)
+        if not base or (len(base) == 2 and base[1] == ':'):
+            break
+        out.append(base)
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return out
+
 
 def _time_ctx(ts):
     try:
@@ -472,6 +515,7 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
             'parent': os.path.basename(os.path.normpath(it.get('dir', ''))),
             'grandparent': os.path.basename(
                 os.path.dirname(os.path.normpath(it.get('dir', '') + os.sep))) or '',
+            'parents': _parent_parts(it.get('dir', '')),  # modified: 供 {parent:N} 取任意层
             'size': size,
             'size_kb': round(size / 1024.0, 1) if size else 0,
             'size_mb': round(size / 1048576.0, 2) if size else 0,

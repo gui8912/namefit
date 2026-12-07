@@ -25,7 +25,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from core import __version__ as VERSION  # noqa: E402
-from core import engine, llm, rules, shell_ext, text_norm, validate   # noqa: E402
+from core import engine, exif, id3, llm, rules, shell_ext, text_norm, validate   # noqa: E402
 
 WEB = os.path.join(BASE, 'web')
 HOST = '127.0.0.1'
@@ -683,6 +683,75 @@ class Api:
         return {'ok': True, 'root': root, 'sid': _SESSION.get('sid', ''),
                 'rows': rows, 'stat': stat, 'focused': bool(focus)}
 
+    # ---------- 照片 / 音乐：按元数据改名 ----------
+    # modified: 「文件」之外的独立标签页。扫描仍走 engine.scan（授权、垃圾目录过滤、
+    # 递归保护全部复用），只额外读一次文件头拿元数据；执行仍走 /api/execute，
+    # 两阶段改名、指纹校验、journal 回滚都不变。
+    PHOTO_EXT = ('jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp', 'heic', 'heif', 'bmp')
+    AUDIO_EXT = ('mp3', 'flac', 'm4a', 'ogg', 'wma', 'wav')
+
+    @staticmethod
+    def photo_scan(payload):
+        return Api._media_scan(payload, Api.PHOTO_EXT, photo=True)
+
+    @staticmethod
+    def music_scan(payload):
+        return Api._media_scan(payload, Api.AUDIO_EXT, photo=False)
+
+    @staticmethod
+    def _media_scan(payload, exts, photo):
+        if not isinstance(payload.get('root', ''), str):
+            return {'ok': False, 'error': 'root 必须是字符串'}
+        root = (payload.get('root') or '').strip().strip('"')
+        recursive = bool(payload.get('recursive', True))
+        if not root:
+            return {'ok': False, 'error': '请先填写目录'}
+        ok, why = engine.check_root_allowed(root)
+        if not ok:
+            return {'ok': False, 'error': why, 'need_auth': '尚未授权' in why}
+
+        items, truncated = engine.scan(root, recursive, False, '', ';'.join(exts), '')
+        out = []
+        for it in items:
+            base = {'name': it['name'], 'dir': it['dir'], 'path': it['path'],
+                    'is_dir': False, 'size': it['size'], 'mtime': it['mtime']}
+            if photo:
+                meta = exif.read_meta(it['path'])
+                taken = exif.normalize_exif_time(
+                    meta.get('datetime_original') or meta.get('datetime_digitized')
+                    or meta.get('datetime'))
+                base.update({
+                    'taken': taken,
+                    'make': meta.get('make', ''),
+                    'model': meta.get('model', ''),
+                    'width': meta.get('width') or 0,
+                    'height': meta.get('height') or 0,
+                    'has_meta': bool(taken),
+                })
+            else:
+                meta = id3.read_meta(it['path'])
+                base.update({
+                    'title': meta.get('title', ''),
+                    'artist': meta.get('artist', ''),
+                    'album': meta.get('album', ''),
+                    'track': id3.track_no(meta.get('track')),
+                    'year': str(meta.get('year', ''))[:4],
+                    'has_meta': bool(meta),
+                })
+            out.append(base)
+        with _LOCK:
+            _SESSION['root'] = os.path.abspath(root)
+            _SESSION['items'] = items
+            _SESSION['recursive'] = recursive
+            _SESSION['focus'] = None
+            _SESSION['sid'] = uuid.uuid4().hex[:12]
+            _SESSION['batch_done'] = False
+            sid = _SESSION['sid']
+        return {'ok': True, 'root': os.path.abspath(root), 'sid': sid,
+                'count': len(out), 'truncated': truncated,
+                'with_meta': sum(1 for x in out if x['has_meta']),
+                'items': out}
+
     # ---------- 执行 ----------
     @staticmethod
     def execute(payload):
@@ -986,6 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/pick-files': Api.pick_files,         # modified: 空状态「选择文件」
                 '/api/open-bridge': lambda p: Api.open_bridge(),  # modified: 空状态「拖动路径」
                 '/api/scan': Api.scan,
+                '/api/photos/scan': Api.photo_scan,   # modified: 照片标签页
+                '/api/music/scan': Api.music_scan,     # modified: 音乐标签页
                 '/api/preview': Api.preview,
                 '/api/execute': Api.execute,
                 '/api/rollback': Api.rollback,

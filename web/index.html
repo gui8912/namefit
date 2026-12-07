@@ -62,6 +62,61 @@ header{
 
 main{flex:1;display:flex;min-height:0}
 
+/* ---------- 标签页（文件 / 照片 / 音乐） ---------- */
+.tabbar{
+  display:flex;gap:2px;padding:0 10px;flex:0 0 auto;
+  background:var(--panel);border-bottom:1px solid var(--line);
+}
+.tab{
+  background:transparent;border:none;border-bottom:2px solid transparent;
+  color:var(--muted);font-size:12.5px;padding:7px 13px;cursor:pointer;
+}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.tabhost{flex:1;display:flex;flex-direction:column;min-height:0}
+.tabpane{flex:1;min-height:0;display:flex}
+.tabpane[hidden]{display:none}
+
+/* ---------- 照片 / 音乐页 ---------- */
+.mediawrap{flex:1;display:flex;flex-direction:column;min-height:0}
+.mediabar{
+  display:flex;align-items:center;gap:8px;padding:8px 12px;flex:0 0 auto;
+  border-bottom:1px solid var(--line);background:#10131a;flex-wrap:wrap;
+}
+.mediabar input:not([type=checkbox]){
+  flex:1;min-width:170px;background:var(--panel2);border:1px solid var(--line2);
+  color:var(--fg);border-radius:5px;padding:5px 9px;font-size:12px;outline:none;
+}
+.mediabar input:focus{border-color:var(--accent)}
+.mlabel{font-size:12px;color:var(--fg);font-weight:600;flex:0 0 auto}
+.medialist{flex:1;overflow:auto;min-height:0}
+.mediempty{padding:22px 14px;color:var(--dim);font-size:12px;line-height:1.8}
+.mediafoot{
+  display:flex;align-items:center;gap:8px;padding:8px 12px;
+  border-top:1px solid var(--line);flex:0 0 auto;
+}
+.mrow{
+  display:flex;align-items:center;gap:8px;padding:5px 12px;
+  border-bottom:1px solid var(--line);font-size:12px;
+}
+.mrow:hover{background:#191d25}
+.mrow .mold{
+  width:32%;flex:0 0 32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--muted);
+}
+.mrow input[type=text]{
+  flex:1;min-width:0;background:var(--panel2);border:1px solid transparent;
+  color:var(--fg);border-radius:4px;padding:3px 7px;font-size:12px;outline:none;
+}
+.mrow input[type=text]:focus{border-color:var(--accent)}
+.mrow .mmeta{
+  width:158px;flex:0 0 158px;color:var(--dim);font-size:11px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.mrow .mmeta.bad{color:var(--yellow)}
+.mrow .mstat{width:52px;flex:0 0 52px;font-size:11px}
+.mrow .mstat.conflict{color:var(--red)}
+
 /* ---------- 左栏规则 ---------- */
 aside{
   width:302px;flex:0 0 302px;background:var(--panel);
@@ -404,7 +459,15 @@ details.cfg .inner{padding:0 11px 11px}
     </div>
   </header>
 
-  <main>
+  <!-- modified: 三个标签页共用一套改名内核；照片/音乐只换扫描与命名方式 -->
+  <nav class="tabbar" id="tabbar">
+    <button class="tab on" data-tab="files" onclick="switchTab('files')">文件重命名</button>
+    <button class="tab" data-tab="photos" onclick="switchTab('photos')">照片</button>
+    <button class="tab" data-tab="music" onclick="switchTab('music')">音乐</button>
+  </nav>
+
+  <div class="tabhost">
+  <main class="tabpane" id="paneFiles">
     <aside>
       <div class="aside-head">
         <b>处理规则</b>
@@ -501,6 +564,8 @@ details.cfg .inner{padding:0 11px 11px}
           <div class="menu-pop">
             <button class="btn ghost" onclick="this.closest('details').open=false;showImport()">导入对照表</button>
             <button class="btn ghost" onclick="this.closest('details').open=false;exportList()">导出清单（CSV）</button>
+            <button class="btn ghost" onclick="this.closest('details').open=false;exportStems()"
+                    title="一行一个主名（不含扩展名），配合导入对照表 + 按顺序对应，可在记事本/VSCode 里批量改">导出主名（TXT）</button>
             <button class="btn ghost" onclick="this.closest('details').open=false;exportScripts()"
                     title="导出 PowerShell 改名脚本 + 撤销脚本；只留痕，不自动执行">导出脚本（PS1）</button>
           </div>
@@ -567,6 +632,59 @@ details.cfg .inner{padding:0 11px 11px}
       </footer>
     </section>
   </main>
+
+  <!-- modified: 照片页 —— 按 EXIF 拍摄时间/机型改名，执行仍走两阶段改名与回滚 -->
+  <section class="tabpane" id="panePhotos" hidden>
+    <div class="mediawrap">
+      <div class="mediabar">
+        <input id="photoPath" placeholder="照片所在目录，例如 D:\照片\2026" spellcheck="false">
+        <button class="btn" onclick="pickMediaFolder('photoPath')">浏览…</button>
+        <button class="btn primary" onclick="scanPhotos()">扫描照片</button>
+        <label class="chk"><input type="checkbox" id="photoRecursive" checked> 含子目录</label>
+      </div>
+      <div class="mediabar">
+        <span class="mlabel">命名模板</span>
+        <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
+        <button class="btn" onclick="buildPhotoRows()">生成预览</button>
+        <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}</span>
+      </div>
+      <div class="medialist" id="photoList">
+        <div class="mediempty">选好目录后点「扫描照片」；没有 EXIF 拍摄时间的会回退到文件修改时间，并标「无拍摄时间」。</div>
+      </div>
+      <div class="mediafoot">
+        <span class="hintline" id="photoPick"></span>
+        <div class="spacer"></div>
+        <button class="btn primary" onclick="executeMedia('photo')" id="photoExec" disabled>执行改名</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- modified: 音乐页 —— 按 ID3 标签改名 -->
+  <section class="tabpane" id="paneMusic" hidden>
+    <div class="mediawrap">
+      <div class="mediabar">
+        <input id="musicPath" placeholder="音乐所在目录，例如 D:\Music" spellcheck="false">
+        <button class="btn" onclick="pickMediaFolder('musicPath')">浏览…</button>
+        <button class="btn primary" onclick="scanMusic()">扫描音乐</button>
+        <label class="chk"><input type="checkbox" id="musicRecursive" checked> 含子目录</label>
+      </div>
+      <div class="mediabar">
+        <span class="mlabel">命名模板</span>
+        <input id="musicTpl" value="{track}_{artist}_{title}" spellcheck="false" style="width:280px">
+        <button class="btn" onclick="buildMusicRows()">生成预览</button>
+        <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {name} {seq}</span>
+      </div>
+      <div class="medialist" id="musicList">
+        <div class="mediempty">支持 MP3（ID3v2）与 FLAC；读不到标签的会标「无标签」，可用原文件名兜底。</div>
+      </div>
+      <div class="mediafoot">
+        <span class="hintline" id="musicPick"></span>
+        <div class="spacer"></div>
+        <button class="btn primary" onclick="executeMedia('music')" id="musicExec" disabled>执行改名</button>
+      </div>
+    </div>
+  </section>
+  </div>
 </div>
 
 <!-- 执行确认 -->
@@ -822,6 +940,11 @@ details.cfg .inner{padding:0 11px 11px}
       <p class="hintline">
         默认按原文件名匹配（找不到就跳过）。新名若没写扩展名，会自动补上原扩展名。
         只对当前<b>已勾选</b>的条目生效，结果先进预览表，确认后才写盘。
+      </p>
+      <p class="hintline">
+        <b>只写一列也行</b>：先点「对照/导出 ▾ → 导出主名（TXT）」，拿到一行一个主名，
+        在记事本或 VS Code 里用查找替换、多光标批量改完，整段粘回这里、勾上「按顺序对应」即可。
+        单列时只改主名，扩展名自动沿用原来的。
       </p>
     </div>
     <div class="foot">
@@ -2907,6 +3030,24 @@ function exportList(){
   toast('已导出 ' + rows.length + ' 条', 'ok');
 }
 
+// modified: A1 导出主名 —— 一行一个（不含扩展名），给「外部编辑器批量改」用。
+// 配合「导入对照表 + 按顺序对应」形成闭环：导出 → 记事本/VSCode 改 → 整段粘回。
+function exportStems(){
+  const rows = S.rows.filter(r => r.selected);
+  if(!rows.length) return toast('没有勾选任何条目', 'err');
+  const stems = rows.map(stemOf);
+  downloadText('主名_' + formatLocalDateTime(new Date()).slice(0, 10) + '.txt', stems.join('\n'));
+  toast('已导出 ' + stems.length + ' 行主名；改完粘回「导入对照表」并勾上「按顺序对应」', 'ok');
+}
+
+// modified: 取主名（去掉扩展名）。导出主名与 AI 建议共用同一套判断，避免两处逻辑分叉。
+function stemOf(r){
+  const nm = String((r && (r.new_name || r.old_name)) || '');
+  const ext = String((r && r.ext) || '');
+  return (ext && nm.toLowerCase().endsWith(ext.toLowerCase()))
+    ? nm.slice(0, -ext.length) : nm;
+}
+
 function splitPair(line){
   // 解析逗号/制表符分隔字段，支持引号、字段内分隔符及 "" 转义。
   const cells = [];
@@ -2967,9 +3108,14 @@ function applyImport(){
   const changed = new Set();
 
   if(byOrder){
+    // modified: 整段只有一列时（导出主名后直接粘回），把这一列当作新名。
+    // splitPair 对单列也会补一个空字段，所以判「第二列全为空」而不是看长度。
+    const singleCol = pairs.every(p => !p[1]);
     pairs.forEach((pair, i) => {
-      if(i >= picks.length || !pair[1]) return;
-      picks[i].new_name = withExt(pair[1], picks[i].ext);
+      if(i >= picks.length) return;
+      const v = singleCol ? pair[0] : pair[1];
+      if(!v) return;
+      picks[i].new_name = withExt(v, picks[i].ext);
       picks[i].reason = '来自对照表';
       changed.add(picks[i]);
     });
@@ -3049,11 +3195,8 @@ async function aiPing(){
 async function aiSuggest(){
   const picks = S.rows.filter(r => r.selected);
   if(!picks.length) return toast('没有勾选任何条目', 'err');
-  const stems = picks.map(r => {
-    const nm = r.new_name || r.old_name;
-    return (r.ext && nm.toLowerCase().endsWith(r.ext.toLowerCase()))
-      ? nm.slice(0, -r.ext.length) : nm;
-  });
+  // modified: 主名剥离抽成 stemOf()，和「导出主名」共用同一套判断
+  const stems = picks.map(stemOf);
   toast('正在请求模型，条目多时需要一会儿…');
   let r;
   try{
@@ -3086,9 +3229,245 @@ async function aiSuggest(){
              + '，核对无误后再点「执行改名」', r.notice ? 'err' : 'ok');
 }
 
+/* ---------------- 标签页：文件 / 照片 / 音乐 ---------------- */
+// modified: 三个标签页共用同一套改名内核（两阶段改名、指纹校验、journal 回滚），
+// 照片/音乐只替换「怎么扫」和「怎么命名」，不另起一套写盘逻辑。
+const MEDIA = {
+  photo: {items: [], rows: [], sid: '', root: ''},
+  music: {items: [], rows: [], sid: '', root: ''},
+};
+const TAB_KEY = 'rename-active-tab';
+
+function switchTab(name){
+  document.querySelectorAll('.tab').forEach(b => {
+    b.classList.toggle('on', b.dataset.tab === name);
+  });
+  const map = {files: 'paneFiles', photos: 'panePhotos', music: 'paneMusic'};
+  Object.keys(map).forEach(k => {
+    const el = $(map[k]);
+    if(el) el.hidden = (k !== name);
+  });
+  try{ localStorage.setItem(TAB_KEY, name); }catch(e){}
+}
+
+function pad2(n){ return String(n).padStart(2, '0'); }
+
+// 取扩展名：媒体文件名都是标准后缀，按「点 + 1~6 位字母数字」判断即可
+function extOf(name){
+  const m = /\.[A-Za-z0-9]{1,6}$/.exec(String(name || ''));
+  return m ? m[0] : '';
+}
+
+async function pickMediaFolder(inputId){
+  toast('请在弹出的窗口里选择目录…');
+  try{
+    const r = await api('/api/pick-folder', {auth_only: false});
+    if(!r.ok){ toast(r.error || '未选择', 'err'); return; }
+    if(r.trusted_roots && S.state){
+      S.state.trusted_roots = r.trusted_roots;
+      renderAuth();
+    }
+    if(r.path) $(inputId).value = r.path;
+  }catch(e){ toast('选择失败：' + e.message, 'err'); }
+}
+
+function mediaDate(it){
+  if(it.taken) return it.taken.slice(0, 10);
+  const d = new Date((it.mtime || 0) * 1000);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function mediaTime(it){
+  if(it.taken) return it.taken.slice(11, 19).replace(/:/g, '');
+  const d = new Date((it.mtime || 0) * 1000);
+  return pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+}
+
+function expandMediaTpl(tpl, it, i, total){
+  const ext = extOf(it.name);
+  const stem = ext ? it.name.slice(0, -ext.length) : it.name;
+  const width = Math.max(2, String(total).length);
+  const vals = {
+    name: stem,
+    seq: String(i + 1).padStart(width, '0'),
+    date: mediaDate(it),
+    time: mediaTime(it),
+    make: it.make || '', model: it.model || '',
+    w: String(it.width || ''), h: String(it.height || ''),
+    track: it.track || '', artist: it.artist || '',
+    title: it.title || '', album: it.album || '', year: it.year || '',
+  };
+  let out = String(tpl || '');
+  Object.keys(vals).forEach(k => { out = out.split('{' + k + '}').join(vals[k]); });
+  return out;
+}
+
+async function scanPhotos(){ await scanMedia('photo'); }
+async function scanMusic(){ await scanMedia('music'); }
+
+async function scanMedia(kind){
+  const isPhoto = kind === 'photo';
+  const root = $(isPhoto ? 'photoPath' : 'musicPath').value.trim();
+  if(!root) return toast('请先填写目录', 'err');
+  const rec = $(isPhoto ? 'photoRecursive' : 'musicRecursive').checked;
+  try{
+    const r = await api(isPhoto ? '/api/photos/scan' : '/api/music/scan',
+                        {root: root, recursive: rec});
+    if(!r.ok){ toast(r.error || '扫描失败', 'err'); return; }
+    const st = MEDIA[kind];
+    st.items = r.items || [];
+    st.sid = r.sid;
+    st.root = r.root;
+    buildMediaRows(kind);
+    const extra = isPhoto ? ('，其中 ' + (r.with_meta || 0) + ' 张有拍摄时间')
+                          : ('，其中 ' + (r.with_meta || 0) + ' 个读到标签');
+    toast('扫描到 ' + (r.count || 0) + ' 个文件' + extra + (r.truncated ? '（已达上限截断）' : ''), 'ok');
+  }catch(e){ toast('扫描失败：' + e.message, 'err'); }
+}
+
+function buildPhotoRows(){ buildMediaRows('photo'); }
+function buildMusicRows(){ buildMediaRows('music'); }
+
+function buildMediaRows(kind){
+  const st = MEDIA[kind];
+  const tplEl = $(kind === 'photo' ? 'photoTpl' : 'musicTpl');
+  const fallback = kind === 'photo' ? '{date}_{time}_{seq}' : '{track}_{artist}_{title}';
+  const tpl = String(tplEl.value || '').trim() || fallback;
+  st.rows = [];
+  const seen = new Map();
+  st.items.forEach((it, i) => {
+    const ext = extOf(it.name);
+    const base = expandMediaTpl(tpl, it, i, st.items.length).trim();
+    const nn = base ? withExt(base, ext) : it.name;
+    let status = 'ok';
+    if(!base) status = 'invalid';
+    else if(nn === it.name) status = 'unchanged';
+    else {
+      const key = (it.dir + '\\' + nn).toLowerCase();
+      if(seen.has(key)) status = 'conflict';
+      else seen.set(key, true);
+    }
+    st.rows.push(Object.assign({}, it, {
+      old_name: it.name, new_name: nn, ext: ext, status: status,
+      selected: status === 'ok',
+    }));
+  });
+  renderMedia(kind);
+}
+
+function mediaMetaText(kind, r){
+  if(kind === 'photo'){
+    const t = r.taken ? r.taken.slice(0, 16) : '无拍摄时间';
+    const cam = [r.make, r.model].filter(Boolean).join(' ');
+    const size = (r.width && r.height) ? (r.width + '×' + r.height) : '';
+    return [t, cam, size].filter(Boolean).join(' · ');
+  }
+  const bits = [];
+  if(r.album) bits.push(r.album);
+  if(r.artist) bits.push(r.artist);
+  if(!r.has_meta) bits.push('无标签');
+  return bits.filter(Boolean).join(' · ') || '无标签';
+}
+
+function mediaStatusText(s){
+  return {ok: '可改', unchanged: '未变', conflict: '重名', invalid: '无效'}[s] || s;
+}
+
+function renderMedia(kind){
+  const st = MEDIA[kind];
+  const box = $(kind === 'photo' ? 'photoList' : 'musicList');
+  if(!st.rows.length){
+    box.innerHTML = '<div class="mediempty">还没有条目，先选目录并扫描。</div>';
+    updateMediaFoot(kind);
+    return;
+  }
+  box.innerHTML = st.rows.map((r, i) => {
+    const meta = mediaMetaText(kind, r);
+    const cls = r.status === 'ok' ? '' : (r.status === 'unchanged' ? '' : 'conflict');
+    return '<div class="mrow">'
+      + '<input type="checkbox" data-mchk="' + i + '" ' + (r.selected ? 'checked' : '')
+      + (r.status === 'ok' ? '' : ' disabled') + '>'
+      + '<span class="mold" title="' + esc(r.old_name) + '">' + esc(r.old_name) + '</span>'
+      + '<input type="text" data-medit="' + i + '" value="' + esc(r.new_name) + '" spellcheck="false">'
+      + '<span class="mmeta ' + (r.has_meta ? '' : 'bad') + '" title="' + esc(meta) + '">' + esc(meta) + '</span>'
+      + '<span class="mstat ' + cls + '">' + esc(mediaStatusText(r.status)) + '</span>'
+      + '</div>';
+  }).join('');
+
+  box.querySelectorAll('[data-mchk]').forEach(cb => {
+    cb.addEventListener('change', e => {
+      const r = st.rows[Number(e.target.dataset.mchk)];
+      if(!r) return;
+      r.selected = e.target.checked;
+      updateMediaFoot(kind);
+    });
+  });
+  box.querySelectorAll('[data-medit]').forEach(inp => {
+    inp.addEventListener('input', e => {
+      const r = st.rows[Number(e.target.dataset.medit)];
+      if(!r) return;
+      r.new_name = e.target.value;
+      r.status = (r.new_name === r.old_name) ? 'unchanged' : 'ok';
+      r.selected = (r.status === 'ok');
+      // 只刷新这一行的状态与勾选，不打乱正在输入的焦点
+      const row = inp.closest('.mrow');
+      if(row){
+        const stat = row.querySelector('.mstat');
+        if(stat){ stat.textContent = mediaStatusText(r.status); stat.className = 'mstat'; }
+        const cb = row.querySelector('[data-mchk]');
+        if(cb) cb.checked = r.selected;
+      }
+      updateMediaFoot(kind);
+    });
+  });
+  updateMediaFoot(kind);
+}
+
+function updateMediaFoot(kind){
+  const st = MEDIA[kind];
+  const isPhoto = kind === 'photo';
+  const picks = st.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name);
+  $(isPhoto ? 'photoPick' : 'musicPick').textContent = st.rows.length
+    ? ('共 ' + st.rows.length + ' 个，待改 ' + picks.length + ' 个')
+    : '';
+  const btn = $(isPhoto ? 'photoExec' : 'musicExec');
+  if(btn) btn.disabled = !picks.length;
+  const statEl = $(isPhoto ? 'photoStat' : 'musicStat');
+  if(statEl && st.rows.length){
+    const c = s => st.rows.filter(r => r.status === s).length;
+    statEl.textContent = ('可改 ' + c('ok') + ' · 未变 ' + c('unchanged')
+                          + ' · 重名 ' + c('conflict') + ' · 无效 ' + c('invalid'));
+  }
+}
+
+async function executeMedia(kind){
+  const st = MEDIA[kind];
+  const picks = st.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name)
+    .map(r => ({src: r.path, new_name: r.new_name, old_name: r.old_name}));
+  if(!picks.length) return toast('没有可执行的条目', 'err');
+  if(!confirm('确认对 ' + picks.length + ' 个文件执行改名？')) return;
+  try{
+    const r = await api('/api/execute', {
+      sid: st.sid, root: st.root, items: picks,
+      note: kind === 'photo' ? '照片元数据改名' : '音乐标签改名',
+    });
+    if(r.error && r.done === undefined) return toast(r.error, 'err');
+    let msg = '完成 ' + (r.done || 0) + ' 个';
+    if(r.skipped && r.skipped.length) msg += '，跳过 ' + r.skipped.length;
+    if(r.failed && r.failed.length) msg += '，失败 ' + r.failed.length;
+    toast(msg + '；可到「文件重命名 → 历史与回滚」撤销这一批', (r.failed && r.failed.length) ? 'err' : 'ok');
+    await scanMedia(kind);   // 换新清单，避免对着已改名的旧数据再操作
+  }catch(e){ toast('执行失败：' + e.message, 'err'); }
+}
+
 /* ---------------- 启动 ---------------- */
 document.addEventListener('DOMContentLoaded', async () => {
   await boot();
+  // modified: 回到上次停留的标签页（照片/音乐页有自己的状态，误切回文件页容易白扫一次）
+  try{
+    const t = localStorage.getItem(TAB_KEY);
+    if(t && t !== 'files') switchTab(t);
+  }catch(e){}
   $('path').addEventListener('keydown', e => { if(e.key === 'Enter') scan(); });
 
   // modified: R3 F2 编辑新名 —— 优先当前勾选行，其次鼠标停留行，再次第一行可改行。

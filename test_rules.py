@@ -111,6 +111,32 @@ class CleanBoundaryTest(unittest.TestCase):
 
 
 class ParamTest(unittest.TestCase):
+    # modified: B2 —— {parent:N} 取上 N 层目录名；越界返回空，不能报错
+    def test_template_parent_depth(self):
+        ctx = {'parents': ['培训', '药监局', '2026年', '资料']}
+        self.assertEqual(one('template', 'a', {'template': '{parent:1}_{name}'}, ctx),
+                         '培训_a')
+        self.assertEqual(one('template', 'a', {'template': '{parent:2}_{name}'}, ctx),
+                         '药监局_a')
+        self.assertEqual(one('template', 'a', {'template': '{parent:4}_{name}'}, ctx),
+                         '资料_a')
+        # 越界返回空，不报错、不留 :N 残渣（单测只跑 template 一条规则，
+        # 真实链路由 trim 收掉前导下划线）
+        self.assertEqual(one('template', 'a', {'template': '{parent:9}'}, ctx), 'a')
+        # 老的 {parent}/{grandparent} 不能被参数化版本吃掉
+        ctx2 = {'parents': ['培训', '药监局'], 'parent': '培训', 'grandparent': '药监局'}
+        self.assertEqual(one('template', 'a', {'template': '{parent}-{grandparent}'}, ctx2),
+                         '培训-药监局')
+
+    # modified: B1 —— 随机占位符，长度与字符集要对，且要防超长
+    def test_template_random_placeholders(self):
+        self.assertRegex(one('template', 'a', {'template': '{rand:6}'}), r'^\d{6}$')
+        self.assertRegex(one('template', 'a', {'template': '{rand_alpha:5}'}), r'^[a-z]{5}$')
+        self.assertEqual(len(one('template', 'a', {'template': '{rand}'})), 4, '默认 4 位')
+        # 上限 12 位，防止 {rand:9999} 造出超长文件名
+        self.assertEqual(len(one('template', 'a', {'template': '{rand:9999}'})), 12)
+        self.assertEqual(len(one('template', 'a', {'template': '{rand_alpha:0}'})), 1)
+
     def test_truncate_uses_keep_not_delete_count(self):
         self.assertEqual(one('insert_del', '关于印发的通知', {'mode': 'truncate'}),
                          '关于印发的通知')
