@@ -63,16 +63,17 @@ header{
 main{flex:1;display:flex;min-height:0}
 
 /* ---------- 标签页（文件 / 照片 / 音乐） ---------- */
+/* modified: 挪进标题行，做成紧凑的分段按钮，不再单独占一行 */
 .tabbar{
-  display:flex;gap:2px;padding:0 10px;flex:0 0 auto;
-  background:var(--panel);border-bottom:1px solid var(--line);
+  display:flex;gap:1px;flex:0 0 auto;align-items:center;
+  padding:2px;margin:0 4px;border-radius:6px;background:#10131a;
 }
 .tab{
-  background:transparent;border:none;border-bottom:2px solid transparent;
-  color:var(--muted);font-size:12.5px;padding:7px 13px;cursor:pointer;
+  background:transparent;border:none;border-radius:4px;
+  color:var(--muted);font-size:11.5px;line-height:1.4;padding:3px 9px;cursor:pointer;
 }
 .tab:hover{color:var(--fg)}
-.tab.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.tab.on{color:var(--fg);background:var(--panel2);font-weight:600}
 .tabhost{flex:1;display:flex;flex-direction:column;min-height:0}
 .tabpane{flex:1;min-height:0;display:flex}
 .tabpane[hidden]{display:none}
@@ -452,19 +453,19 @@ details.cfg .inner{padding:0 11px 11px}
         <span>先预览 · 再确认 · 可回滚</span>
       </div>
     </div>
+    <!-- modified: 三个标签页共用一套改名内核；照片/音乐只换扫描与命名方式。
+         放在品牌名右边、目录框左边，不单独占一行。 -->
+    <nav class="tabbar" id="tabbar">
+      <button class="tab on" data-tab="files" onclick="switchTab('files')">文件</button>
+      <button class="tab" data-tab="photos" onclick="switchTab('photos')">照片</button>
+      <button class="tab" data-tab="music" onclick="switchTab('music')">音乐</button>
+    </nav>
     <div class="pathbox">
       <input id="path" placeholder="输入或粘贴目录路径，例如 D:\资料\2026年会议" spellcheck="false">
       <button class="btn" onclick="pickFolder()">浏览…</button>
       <button class="btn" onclick="scan()">扫描</button>
     </div>
   </header>
-
-  <!-- modified: 三个标签页共用一套改名内核；照片/音乐只换扫描与命名方式 -->
-  <nav class="tabbar" id="tabbar">
-    <button class="tab on" data-tab="files" onclick="switchTab('files')">文件重命名</button>
-    <button class="tab" data-tab="photos" onclick="switchTab('photos')">照片</button>
-    <button class="tab" data-tab="music" onclick="switchTab('music')">音乐</button>
-  </nav>
 
   <div class="tabhost">
   <main class="tabpane" id="paneFiles">
