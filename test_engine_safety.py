@@ -207,8 +207,9 @@ class EngineSafetyTest(unittest.TestCase):
         ]
         rows = engine.build_preview(items)
         by_name = {r['old_name']: r for r in rows}
-        self.assertEqual(by_name['ＡＢＣ']['status'], 'conflict')
-        self.assertIn('分两批', by_name['ＡＢＣ']['reason'])
+        # modified: 子项 a.txt 无变化，父目录可单独改名，不再被无变化的内部条目挡住；
+        # 真正同批提交「父 + 子」时执行层仍整批拒绝（下面这条断言不变）。
+        self.assertEqual(by_name['ＡＢＣ']['status'], 'ok')
         with self.assertRaises(ValueError):
             engine.execute(self.dir, [
                 {'src': child, 'new_name': 'b.txt'},
@@ -434,6 +435,33 @@ class EngineSafetyTest(unittest.TestCase):
         rows = engine.build_preview(items, enabled=en, params=pa, sort_by='name')  # modified
         self.assertEqual(len(rows), 1)  # modified
         self.assertRegex(rows[0]['new_name'], r'^\d{4}-\d{2}-\d{2}_报告\.docx$')  # modified
+
+    def test_dir_conflict_only_when_inner_pending(self):  # modified
+        """目录冲突只由「内部还有真正待改的条目」触发；内部都无变化时目录可改。"""
+        from core import rules  # modified
+        en = {k: False for k in rules.default_enabled()}  # modified
+        en['t2s'] = True  # modified
+        pa = rules.default_params()  # modified
+        # 内部文件仍待改（檔案 -> 档案）：目录与文件都待改，目录应判冲突
+        deep = os.path.join(self.dir, '舊目錄', '舊檔')  # modified
+        os.makedirs(deep)  # modified
+        self.make(os.path.join('舊目錄', '舊檔', '檔案.txt'), 'x')  # modified
+        items, _ = engine.scan(self.dir, recursive=True, include_dirs=True)  # modified
+        rows = engine.build_preview(items, enabled=en, params=pa, sort_by='name')  # modified
+        by = {r['old_name']: r for r in rows}  # modified
+        self.assertEqual(by['檔案.txt']['status'], 'ok')  # modified
+        self.assertEqual(by['舊檔']['status'], 'conflict')  # modified
+        self.assertEqual(by['舊目錄']['status'], 'conflict')  # modified
+        self.assertIn('待改', by['舊檔']['reason'])  # modified
+        # 内部文件已规范（档案.txt 不再变化）：目录应可改，不能被无变化的内部条目挡住
+        os.makedirs(os.path.join(self.dir, '舊資料'))  # modified
+        self.make(os.path.join('舊資料', '档案.txt'), 'x')  # modified
+        items2, _ = engine.scan(self.dir, recursive=True, include_dirs=True)  # modified
+        rows2 = engine.build_preview(items2, enabled=en, params=pa, sort_by='name')  # modified
+        by2 = {r['old_name']: r for r in rows2}  # modified
+        self.assertEqual(by2['档案.txt']['status'], 'unchanged')  # modified
+        self.assertEqual(by2['舊資料']['status'], 'ok')  # modified
+        self.assertEqual(by2['舊資料']['new_name'], '旧资料')  # modified
 
     def test_duplicate_source_is_skipped(self):
         src = self.make('A.txt', 'A')

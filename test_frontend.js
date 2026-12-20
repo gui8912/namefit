@@ -142,6 +142,32 @@ assert.strictEqual(run("S.rows.filter(shownRow).length"), 2, '关掉后恢复显
 assert.strictEqual(run("S.onlySel"), false);
 fakeEl('kw').value = '';
 
+// modified: 「仅看冲突」只显示 status=conflict 的行，且与「仅看已选」互斥；
+// 同样只过滤显示，全选/执行范围不变。
+run(`S.rows = [
+ {id:'1', path:'1', old_name:'a.txt', new_name:'A.txt', status:'ok', selected:true},
+ {id:'2', path:'2', old_name:'b.txt', new_name:'X.txt', status:'conflict', selected:false},
+ {id:'3', path:'3', old_name:'c.txt', new_name:'x.txt', status:'conflict', selected:false},
+ {id:'4', path:'4', old_name:'d.txt', new_name:'d.txt', status:'unchanged', selected:false}
+]; refreshRenderedRows=()=>{}; updateStatFromRows=()=>{};`);
+run('setOnlySel(true, true)');
+run('setOnlyConflict(true, true)');
+assert.strictEqual(run("S.rows.filter(shownRow).map(r=>r.id).join(',')"), '2,3');
+assert.strictEqual(run("S.onlySel"), false, '开仅看冲突会关掉仅看已选');
+assert.strictEqual(run("S.onlyConflict"), true);
+assert.strictEqual(run("executableRows().length"), 1, '冲突视图不影响执行范围');
+run('checkAll(false)');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'false,false,false,false');
+run('checkAll(true)');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'true,false,false,false',
+  '开着仅看冲突时全选仍只勾可改行，不会被过滤卡住');
+run('setOnlySel(true, true)');
+assert.strictEqual(run("S.onlyConflict"), false, '开仅看已选会关掉仅看冲突');
+assert.strictEqual(run("S.rows.filter(shownRow).map(r=>r.id).join(',')"), '1');
+run('setOnlyConflict(true, true)');
+run('setOnlyConflict(false, true)');
+assert.strictEqual(run("S.rows.filter(shownRow).length"), 4, '关掉后恢复全部');
+
 // 方案 enabled:{} 必须保持“全关”，不能被默认值重新打开。
 run(`S.state = {default_enabled:{a:true,b:true}, default_params:{},
   rules:[{id:'a'},{id:'b'}]};

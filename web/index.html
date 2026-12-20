@@ -581,6 +581,7 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn ghost" onclick="checkAll(false)">全不选</button>
         <button class="btn ghost" onclick="invertSelection()" title="把当前可见且可改的条目勾选状态反过来；被筛选隐藏的条目一律取消勾选">⇄ 反选</button>
         <button class="btn ghost" id="btnOnlySel" onclick="toggleOnlySel()" title="只显示已勾选的行；再点一次恢复显示全部（名称筛选与执行范围不受影响）">仅看已选</button>
+        <button class="btn ghost" id="btnOnlyConflict" onclick="toggleOnlyConflict()" title="只显示状态为「冲突」的行：同批重名（改其中一行的新名即可）或目录内部还有待改条目（先改内部再改目录）；再点一次恢复显示全部">仅看冲突</button>
         <span class="vsep"></span>
         <button class="btn ghost" onclick="showAll()" title="取消拖放形成的聚焦，显示整个目录">显示全部</button>
         <button class="btn ghost" onclick="clearList()" title="清空列表，重新来过">清空列表</button>
@@ -654,6 +655,7 @@ details.cfg .inner{padding:0 11px 11px}
         <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
         <button class="btn" onclick="buildPhotoRows()">生成预览</button>
         <button class="btn ghost" id="photoOnlySel" onclick="toggleMediaOnlySel('photo')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
+        <button class="btn ghost" id="photoOnlyConflict" onclick="toggleMediaOnlyConflict('photo')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
         <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}</span>
       </div>
       <div class="medialist" id="photoList">
@@ -681,6 +683,7 @@ details.cfg .inner{padding:0 11px 11px}
         <input id="musicTpl" value="{track}_{artist}_{title}" spellcheck="false" style="width:280px">
         <button class="btn" onclick="buildMusicRows()">生成预览</button>
         <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
+        <button class="btn ghost" id="musicOnlyConflict" onclick="toggleMediaOnlyConflict('music')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
         <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {name} {seq}</span>
       </div>
       <div class="medialist" id="musicList">
@@ -1026,6 +1029,7 @@ const S = {
   loading: false,
   sortDesc: false,
   onlySel: false,
+  onlyConflict: false,
   presets: [],
   scanSeq: 0,
   previewSeq: 0,
@@ -1110,6 +1114,7 @@ const SCAN_OPT_KEYS = ['recursive', 'includeDirs', 'lowerExt', 'autoDedupe'];  /
 // modified: 「仅看已选」是有意的视图开关，单独记一个键；换端口丢了也只是少记一次偏好。
 // 不放进 rename_opts：那里按 checkbox id 收集，而本开关是按钮。
 const ONLY_SEL_KEY = 'rename-only-sel-v1';  // modified
+const ONLY_CONFLICT_KEY = 'rename-only-conflict-v1';  // modified: 「仅看冲突」单独一个键，同样跨刷新记住
 let _uiSaveTimer = null;  // modified
 
 const knownRuleIds = () => ((S.state && S.state.rules) || []).map(r => r.id);  // modified
@@ -1269,9 +1274,13 @@ async function boot(){
   // modified: 浏览器刷新会自行恢复表单控件状态，必须显式写一遍以免读到旧值。
   applyScanOpts(defaultScanOpts());  // modified
   applyUiState(loadUiState());  // modified: 有存档恢复上次勾选与扫描选项，没有则用默认值
-  let onlySelSaved = false;  // modified
-  try{ onlySelSaved = localStorage.getItem(ONLY_SEL_KEY) === '1'; }catch(e){}  // modified
+  let onlySelSaved = false, onlyConflictSaved = false;  // modified
+  try{  // modified
+    onlySelSaved = localStorage.getItem(ONLY_SEL_KEY) === '1';  // modified
+    onlyConflictSaved = localStorage.getItem(ONLY_CONFLICT_KEY) === '1';  // modified
+  }catch(e){}  // modified
   setOnlySel(onlySelSaved, true);  // modified: 静默恢复「仅看已选」按钮状态
+  if(onlyConflictSaved) setOnlyConflict(true, true);  // modified: 两个互斥，冲突视图优先恢复
   renderRules();
   renderAuth();
   loadPresets();
@@ -2034,39 +2043,57 @@ function rowVisible(r){
   return oldN.includes(kw) || newN.includes(kw);
 }
 
-// modified: 列表实际显示条件 = 名称筛选通过 且（未开「仅看已选」或本行已勾选）。
-// 只影响显示：全选 / 反选 / 执行范围仍按 rowVisible 算，避免「只看已选」时全选变没反应、
-// 或把被隐藏的行悄悄带进执行。
+// modified: 列表实际显示条件 = 名称筛选通过 且（未开「仅看已选」或本行已勾选）
+// 且（未开「仅看冲突」或本行状态为冲突）。只影响显示：全选 / 反选 / 执行范围仍按
+// rowVisible 算，避免「只看已选 / 仅看冲突」时全选变没反应或把隐藏行带进执行。
 function shownRow(r){
-  return rowVisible(r) && (!S.onlySel || !!r.selected);
+  return rowVisible(r)
+    && (!S.onlySel || !!r.selected)
+    && (!S.onlyConflict || r.status === 'conflict');
 }
 
-// 列表被「仅看已选」过滤到一条不剩时的占位提示，避免看着像文件凭空消失。
-function syncOnlySelEmpty(count){
-  let el = $('onlySelEmpty');
-  const need = S.onlySel && S.rows.length > 0 && count === 0;
+// 列表被「仅看已选 / 仅看冲突」过滤到一条不剩时的占位提示，避免看着像文件凭空消失。
+function syncFilterEmpty(count){
+  let el = $('listFilterEmpty');
+  const need = (S.onlySel || S.onlyConflict) && S.rows.length > 0 && count === 0;
   if(!need){ if(el) el.remove(); return; }
   if(!el){
     el = document.createElement('div');
-    el.id = 'onlySelEmpty';
+    el.id = 'listFilterEmpty';
     el.className = 'empty';
     el.style.cssText = 'padding:26px 12px;text-align:center;color:var(--muted);font-size:12.5px';
     $('tbl').appendChild(el);
   }
-  el.textContent = S.rows.some(r => r.selected)
-    ? '当前名称筛选下没有已勾选的条目（清空「按名称筛选」可全部看到）'
-    : '当前没有已勾选的条目：点「全选」勾选，或再点一次「仅看已选」恢复显示全部';
+  if(S.onlyConflict){
+    el.textContent = S.rows.some(r => r.status === 'conflict')
+      ? '当前名称筛选下没有冲突条目（清空「按名称筛选」可全部看到）'
+      : '当前没有冲突条目';
+  }else{
+    el.textContent = S.rows.some(r => r.selected)
+      ? '当前名称筛选下没有已勾选的条目（清空「按名称筛选」可全部看到）'
+      : '当前没有已勾选的条目：点「全选」勾选，或再点一次「仅看已选」恢复显示全部';
+  }
+}
+
+// 两个视图过滤按钮（仅看已选 / 仅看冲突）的亮起状态同步。
+function syncViewButtons(){
+  const b1 = $('btnOnlySel'), b2 = $('btnOnlyConflict');
+  if(b1){
+    b1.classList.toggle('on', !!S.onlySel);
+    b1.setAttribute('aria-pressed', S.onlySel ? 'true' : 'false');
+  }
+  if(b2){
+    b2.classList.toggle('on', !!S.onlyConflict);
+    b2.setAttribute('aria-pressed', S.onlyConflict ? 'true' : 'false');
+  }
 }
 
 function setOnlySel(on, silent){
   S.onlySel = !!on;
+  if(S.onlySel) S.onlyConflict = false;  // modified: 两个视图过滤互斥，叠在一起只剩「已勾选且冲突」（永远为空）
   try{ localStorage.setItem(ONLY_SEL_KEY, S.onlySel ? '1' : '0'); }catch(e){}
-  const b = $('btnOnlySel');
-  if(b){
-    b.classList.toggle('on', S.onlySel);
-    b.setAttribute('aria-pressed', S.onlySel ? 'true' : 'false');
-  }
-  if(!S.rows.length){ syncOnlySelEmpty(0); return; }
+  syncViewButtons();
+  if(!S.rows.length){ syncFilterEmpty(0); return; }
   filterRows();
   if(!silent){
     let shown = 0;
@@ -2078,6 +2105,24 @@ function setOnlySel(on, silent){
 }
 
 function toggleOnlySel(){ setOnlySel(!S.onlySel); }
+
+function setOnlyConflict(on, silent){
+  S.onlyConflict = !!on;
+  if(S.onlyConflict) S.onlySel = false;  // 同上，互斥
+  try{ localStorage.setItem(ONLY_CONFLICT_KEY, S.onlyConflict ? '1' : '0'); }catch(e){}
+  syncViewButtons();
+  if(!S.rows.length){ syncFilterEmpty(0); return; }
+  filterRows();
+  if(!silent){
+    let shown = 0;
+    for(const r of S.rows) if(shownRow(r)) shown++;
+    toast(S.onlyConflict
+      ? `仅看冲突：显示 ${shown} 条 / 共 ${S.rows.length} 条；改好新名、或目录先改完内部后即可自动解除`
+      : `恢复显示全部 ${S.rows.length} 条`, 'ok');
+  }
+}
+
+function toggleOnlyConflict(){ setOnlyConflict(!S.onlyConflict); }
 
 // modified: 勾了「包含文件夹」但没勾「含子目录」时，扫描只列当前这一层的文件夹，
 // 子文件夹里的文件夹不会出现——直接说出来，省得以为是漏扫。
@@ -2181,7 +2226,7 @@ function filterRows(){
     el.style.display = vis ? '' : 'none';
     if(vis) shown++;
   });
-  syncOnlySelEmpty(shown);
+  syncFilterEmpty(shown);
   syncHeaderCheckbox();
 }
 
@@ -2307,10 +2352,15 @@ async function doExecute(){
     if(r.warning) msg += '；' + r.warning;
     if(r.failed && r.failed.length) console.warn('失败明细', r.failed);
     await rescanAfterWrite();
+    // modified: 原先被「目录内部还有待改条目」挡住的目录，内部改完后重扫会自动变成可改并
+    // 默认勾选；直接告诉用户可再点一次执行，不用自己去猜怎么解冲突。
+    const nextN = executableRows().length;
     const bad = !r.ok || !r.done || (r.failed && r.failed.length)
       || (r.skipped && r.skipped.length) || !!r.warning;
     // modified: 明确告诉用户下一批怎么加——这是实际使用里最容易卡住的一步。
-    toast(msg + (r.done ? '；要改下一批，直接点「选择文件 / 粘贴路径 / 拖动路径」，清单会自动换新' : ''),
+    toast(msg
+          + (nextN ? `；另有 ${nextN} 项已自动勾选（原先被内部条目挡住的目录等已可改），可直接再点「执行改名」` : '')
+          + (r.done ? '；要改下一批，直接点「选择文件 / 粘贴路径 / 拖动路径」，清单会自动换新' : ''),
           bad ? 'err' : 'ok');
   }catch(e){
     toast('执行失败：' + e.message, 'err');
@@ -3352,8 +3402,8 @@ async function aiSuggest(){
 // modified: 三个标签页共用同一套改名内核（两阶段改名、指纹校验、journal 回滚），
 // 照片/音乐只替换「怎么扫」和「怎么命名」，不另起一套写盘逻辑。
 const MEDIA = {
-  photo: {items: [], rows: [], sid: '', root: '', onlySel: false},
-  music: {items: [], rows: [], sid: '', root: '', onlySel: false},
+  photo: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false},
+  music: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false},
 };
 const TAB_KEY = 'rename-active-tab';
 
@@ -3492,16 +3542,36 @@ function mediaStatusText(s){
   return {ok: '可改', unchanged: '未变', conflict: '重名', invalid: '无效'}[s] || s;
 }
 
-// modified: 照片/音乐页的「仅看已选」，语义与文件页一致——只过滤显示，
-// 执行范围仍按勾选 + status=ok 算。
+// modified: 照片/音乐页的「仅看已选 / 仅看冲突」，语义与文件页一致——只过滤显示，
+// 执行范围仍按勾选 + status=ok 算；两个视图过滤互斥。
+function syncMediaViewButtons(kind){
+  const p = kind === 'photo';
+  const b1 = $(p ? 'photoOnlySel' : 'musicOnlySel');
+  const b2 = $(p ? 'photoOnlyConflict' : 'musicOnlyConflict');
+  if(b1) b1.classList.toggle('on', !!MEDIA[kind].onlySel);
+  if(b2) b2.classList.toggle('on', !!MEDIA[kind].onlyConflict);
+}
+
 function toggleMediaOnlySel(kind){
   const st = MEDIA[kind];
   st.onlySel = !st.onlySel;
+  if(st.onlySel) st.onlyConflict = false;
   renderMedia(kind);
   if(!st.rows.length) return;
   const n = st.rows.filter(r => r.selected).length;
   toast(st.onlySel ? `仅看已选：显示 ${n} 条 / 共 ${st.rows.length} 条`
                    : `恢复显示全部 ${st.rows.length} 条`, 'ok');
+}
+
+function toggleMediaOnlyConflict(kind){
+  const st = MEDIA[kind];
+  st.onlyConflict = !st.onlyConflict;
+  if(st.onlyConflict) st.onlySel = false;
+  renderMedia(kind);
+  if(!st.rows.length) return;
+  const n = st.rows.filter(r => r.status === 'conflict').length;
+  toast(st.onlyConflict ? `仅看冲突：显示 ${n} 条 / 共 ${st.rows.length} 条；改一行新名即可消解`
+                        : `恢复显示全部 ${st.rows.length} 条`, 'ok');
 }
 
 function renderMedia(kind){
@@ -3511,10 +3581,11 @@ function renderMedia(kind){
     box.innerHTML = '<div class="mediempty">还没有条目，先选目录并扫描。</div>';
     updateMediaFoot(kind);
     return;
-  }  const ob = $(kind === 'photo' ? 'photoOnlySel' : 'musicOnlySel');
-  if(ob) ob.classList.toggle('on', !!st.onlySel);
+  }
+  syncMediaViewButtons(kind);
   box.innerHTML = st.rows.map((r, i) => {
     if(st.onlySel && !r.selected) return '';  // modified: 「仅看已选」只影响显示
+    if(st.onlyConflict && r.status !== 'conflict') return '';  // modified: 「仅看冲突」只影响显示
     const meta = mediaMetaText(kind, r);
     const cls = r.status === 'ok' ? '' : (r.status === 'unchanged' ? '' : 'conflict');
     return '<div class="mrow">'
@@ -3525,7 +3596,9 @@ function renderMedia(kind){
       + '<span class="mmeta ' + (r.has_meta ? '' : 'bad') + '" title="' + esc(meta) + '">' + esc(meta) + '</span>'
       + '<span class="mstat ' + cls + '">' + esc(mediaStatusText(r.status)) + '</span>'
       + '</div>';
-  }).join('') || '<div class="mediempty">当前没有已勾选的条目：再点一次「仅看已选」恢复显示全部。</div>';  // modified
+  }).join('') || ('<div class="mediempty">' + (st.onlyConflict  // modified
+    ? '当前没有冲突条目：再点一次「仅看冲突」恢复显示全部。'
+    : '当前没有已勾选的条目：再点一次「仅看已选」恢复显示全部。') + '</div>');
 
   box.querySelectorAll('[data-mchk]').forEach(cb => {
     cb.addEventListener('change', e => {

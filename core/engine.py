@@ -651,18 +651,20 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
         out = auto_resolve_conflicts(out)
 
     # 父目录改名后，子项的旧绝对路径立即失效。两阶段改名只适用于平级路径，
-    # 因此同一批里一旦出现“目录 + 其内部条目”，必须先拆成两批。
-    # modified: 整批都是文件时这段永远用不上，却要对每行 realpath 一次（5 万行约 5 秒），
-    # 先看有没有「可改的目录」再算。
-    if any(r['is_dir'] and r['status'] == 'ok' for r in out):
-        path_keys = [(r, _normpath(r['path'])) for r in out]
+    # 因此「有待改目录 + 内部还有待改条目」不能同批，必须先改内部再改目录。
+    # modified: 只拿「本轮真要改（status=ok）」的条目判断 —— 原来把无变化/冲突/非法的
+    # 内部条目也算进去，导致递归扫描时任何含内容的文件夹永远冲突、改完内容也解不开。
+    pending = [r for r in out if r['status'] == 'ok']
+    if any(r['is_dir'] for r in pending):
+        path_keys = [(r, _normpath(r['path'])) for r in pending]
         for r, key in path_keys:
-            if not r['is_dir'] or r['status'] != 'ok':
+            if not r['is_dir']:
                 continue
             prefix = key.rstrip(os.sep) + os.sep
-            if any(other is not r and p.startswith(prefix) for other, p in path_keys):
+            inner = sum(1 for other, p in path_keys if other is not r and p.startswith(prefix))
+            if inner:
                 r['status'] = 'conflict'
-                r['reason'] = '该目录内部还有同批条目，请先改内部或分两批处理'
+                r['reason'] = '目录内部还有 %d 个待改条目，请先改内部再改目录' % inner
                 r['selected'] = False
 
     return out
