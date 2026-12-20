@@ -89,6 +89,21 @@ main{flex:1;display:flex;min-height:0}
   display:flex;align-items:center;gap:8px;padding:8px 12px;flex:0 0 auto;
   border-bottom:1px solid var(--line);background:#10131a;flex-wrap:wrap;
 }
+/* 音乐标签修正弹窗（繁 -> 简） */
+.tagitem{display:block;padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.tagitem:hover{background:#151a22}
+.tagtop{display:flex;align-items:center;gap:6px}
+.tagtop input{accent-color:var(--accent);margin:0}
+.tname{color:var(--fg);font-size:12px}
+.tdir{color:var(--dim);font-size:11px;margin-left:auto;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tagline{display:flex;gap:6px;align-items:baseline;padding:2px 0 0 22px;font-size:12px;line-height:1.6}
+.tfl{flex:0 0 auto;color:var(--muted);font-size:11px;min-width:52px}
+.told{color:#93a7c6;text-decoration:line-through;text-decoration-color:rgba(255,107,107,.6);word-break:break-all}
+.tarw{color:var(--dim)}
+.tnew{color:#8ee9bf;word-break:break-all}
+.taghist{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dashed #232833;font-size:12px;color:var(--muted)}
+.hspacer{flex:1}
+
 .mediabar input:not([type=checkbox]){
   flex:1;min-width:170px;background:var(--panel2);border:1px solid var(--line2);
   color:var(--fg);border-radius:5px;padding:5px 9px;font-size:12px;outline:none;
@@ -684,6 +699,7 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn" onclick="buildMusicRows()">生成预览</button>
         <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <button class="btn ghost" id="musicOnlyConflict" onclick="toggleMediaOnlyConflict('music')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
+        <button class="btn" onclick="openTagFix()" title="把当前音乐目录里标签（标题/歌手/专辑等）的繁体字改成简体：先看清单再执行，可按批回滚">修正标签</button>
         <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {name} {seq}</span>
       </div>
       <div class="medialist" id="musicList">
@@ -745,6 +761,31 @@ details.cfg .inner{padding:0 11px 11px}
 </div>
 
 <!-- 历史 -->
+<!-- 音乐标签修正（繁体 -> 简体） -->
+<div class="mask" id="maskTags">
+  <div class="modal" style="width:min(940px,96vw)">
+    <h3>修正音乐标签（繁体 → 简体）</h3>
+    <div class="body">
+      <div class="warn">只把标签文字里的繁体字改成简体（标题 / 歌手 / 专辑 / 专辑歌手 / 流派），
+        不改文件名、不动音频数据。先看清单再执行；写盘采用临时文件 + 原子替换，执行后可在下方记录里整批回滚。</div>
+      <div id="tagHead" class="hintline" style="margin-bottom:8px"></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+        <button class="btn sm ghost" onclick="tagCheckAll(true)">全选</button>
+        <button class="btn sm ghost" onclick="tagCheckAll(false)">全不选</button>
+        <span class="hintline" id="tagPick"></span>
+        <div class="spacer" style="flex:1"></div>
+        <button class="btn sm primary" id="btnTagApply" onclick="applyTags()" disabled>执行修正</button>
+      </div>
+      <div id="tagList" style="max-height:42vh;overflow:auto;border:1px solid var(--line);border-radius:6px"></div>
+      <div style="margin-top:12px">
+        <div class="hintline" style="margin-bottom:4px">最近修正记录</div>
+        <div id="tagHist"></div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn" onclick="closeMask('maskTags')">关闭</button></div>
+  </div>
+</div>
+
 <div class="mask" id="maskHist">
   <div class="modal" style="width:min(720px,94vw)">
     <h3>历史改名记录</h3>
@@ -3396,6 +3437,158 @@ async function aiSuggest(){
   if(r.error) toast('部分完成：' + r.error, 'err');
   else toast(`已生成 ${n} 条建议` + (r.notice ? '；' + r.notice : '')
              + '，核对无误后再点「执行改名」', r.notice ? 'err' : 'ok');
+}
+
+/* ---------------- 音乐标签修正（繁体 -> 简体） ---------------- */
+// 只改标签文字（标题/歌手/专辑/专辑歌手/流派），调用 /api/tags/*；日志在 data/tag_journals。
+const TAGFIX = {items: [], root: '', stat: null, busy: false};
+
+function openTagFix(){
+  const root = $('musicPath').value.trim();
+  if(!root) return toast('请先在上面填写音乐目录，再点「修正标签」', 'err');
+  TAGFIX.root = root;
+  openMask('maskTags');
+  scanTags();
+}
+
+async function scanTags(){
+  if(TAGFIX.busy) return;
+  TAGFIX.busy = true;
+  const box = $('tagList');
+  $('tagHead').textContent = '正在读取标签：' + TAGFIX.root + '（曲库大时要等一会儿）…';
+  $('tagPick').textContent = '';
+  box.innerHTML = '<div style="padding:16px;color:var(--muted)">正在扫描标签…</div>';
+  $('btnTagApply').disabled = true;
+  try{
+    const r = await api('/api/tags/scan', {root: TAGFIX.root, recursive: !!$('musicRecursive').checked});
+    if(!r.ok){
+      TAGFIX.items = []; TAGFIX.stat = null;
+      box.innerHTML = '<div style="padding:16px;color:#ffb3b3">' + esc(r.error || '扫描失败') + '</div>';
+      $('tagHead').textContent = '';
+      if(r.need_auth) toast(r.error || '目录未授权', 'err');
+      return;
+    }
+    TAGFIX.stat = r;
+    TAGFIX.items = (r.items || []).map(x => Object.assign({picked: true}, x));
+    renderTagFix();
+  }catch(e){
+    box.innerHTML = '<div style="padding:16px;color:#ffb3b3">扫描失败：' + esc(e.message) + '</div>';
+  }finally{
+    TAGFIX.busy = false;
+  }
+}
+
+function renderTagFix(){
+  const items = TAGFIX.items;
+  const st = TAGFIX.stat || {};
+  const totalFields = items.reduce((a, x) => a + x.fields.length, 0);
+  $('tagHead').textContent = TAGFIX.root
+    ? `扫描 ${st.scanned || 0} 个音频文件（读到标签 ${st.with_meta || 0} 个）`
+      + (st.truncated ? '，已达扫描上限（仅显示部分）' : '')
+      + `；${items.length} 个文件的标签含繁体字，共 ${totalFields} 处待修正。`
+    : '';
+  const box = $('tagList');
+  if(!items.length){
+    box.innerHTML = '<div style="padding:16px;color:var(--muted)">全部音乐标签已经是规范简体，无需修正。</div>';
+  }else{
+    box.innerHTML = items.map((it, i) => {
+      const rows = it.fields.map(f =>
+        '<div class="tagline"><span class="tfl">' + esc(f.label) + '</span>'
+        + '<span class="told">' + esc(f.old) + '</span><span class="tarw">→</span>'
+        + '<span class="tnew">' + esc(f.new) + '</span></div>').join('');
+      return '<label class="tagitem" data-ti="' + i + '">'
+        + '<div class="tagtop"><input type="checkbox" data-tgchk="' + i + '"' + (it.picked ? ' checked' : '') + '>'
+        + '<span class="tname" title="' + esc(it.path) + '">' + esc(it.name) + '</span>'
+        + '<span class="tdir" title="' + esc(it.dir || '') + '">' + esc(it.dir || '') + '</span></div>'
+        + rows + '</label>';
+    }).join('');
+    box.querySelectorAll('[data-tgchk]').forEach(cb => {
+      cb.addEventListener('change', e => {
+        const it = items[Number(e.target.dataset.tgchk)];
+        if(it) it.picked = e.target.checked;
+        updateTagPick();
+      });
+    });
+  }
+  updateTagPick();
+  loadTagHist();
+}
+
+function updateTagPick(){
+  const picks = TAGFIX.items.filter(x => x.picked);
+  const fields = picks.reduce((a, x) => a + x.fields.length, 0);
+  $('tagPick').textContent = TAGFIX.items.length ? `已选 ${picks.length} 个文件 / ${fields} 处标签` : '';
+  $('btnTagApply').disabled = picks.length === 0;
+}
+
+function tagCheckAll(on){
+  TAGFIX.items.forEach(x => { x.picked = !!on; });
+  document.querySelectorAll('#tagList [data-tgchk]').forEach(cb => { cb.checked = !!on; });
+  updateTagPick();
+}
+
+async function applyTags(){
+  const picks = TAGFIX.items.filter(x => x.picked);
+  if(!picks.length) return toast('没有勾选任何条目', 'err');
+  if(!confirm(`确认修改 ${picks.length} 个音频文件的标签（繁体 → 简体）？\n只改标签文字、不动音频；执行后可在「最近修正记录」整批回滚。`)) return;
+  $('btnTagApply').disabled = true;
+  $('tagPick').textContent = '正在写入标签…';
+  try{
+    const r = await api('/api/tags/apply', {root: TAGFIX.root, items: picks.map(x => ({path: x.path}))});
+    let msg = `已修正 ${r.done || 0} 个文件的标签`;
+    if(r.skipped && r.skipped.length) msg += `，跳过 ${r.skipped.length}`;
+    if(r.failed && r.failed.length) msg += `，失败 ${r.failed.length}`;
+    if(r.error) msg += '；' + r.error;
+    toast(msg, r.ok ? 'ok' : 'err');
+    if(r.done){
+      // 成功的从清单移除；失败/跳过的保留并要求人工确认（不默认再勾）
+      const keep = new Set([...(r.failed || []), ...(r.skipped || [])].map(x => x.path));
+      TAGFIX.items = TAGFIX.items.filter(x => !x.picked || keep.has(x.path));
+      TAGFIX.items.forEach(x => { x.picked = false; });
+      if(TAGFIX.stat) TAGFIX.stat.changed = TAGFIX.items.length;
+      renderTagFix();
+    }else{
+      updateTagPick();
+      loadTagHist();
+    }
+  }catch(e){
+    toast('标签修正失败：' + e.message, 'err');
+    updateTagPick();
+  }
+}
+
+async function loadTagHist(){
+  const box = $('tagHist');
+  try{
+    const r = await api('/api/tag_journals');
+    const items = (r && r.ok && r.items) || [];
+    if(!items.length){
+      box.innerHTML = '<div class="hintline">还没有标签修正记录。</div>';
+      return;
+    }
+    box.innerHTML = items.map(j =>
+      '<div class="taghist"><span>' + esc(j.created_str || '') + ' · 修正 ' + (j.done || 0) + '/' + (j.total || 0) + ' 个'
+      + (j.rolled_back ? ' · 已回滚' : '') + '</span><span class="hspacer"></span>'
+      + (j.rolled_back ? '' : '<button class="btn sm ghost" data-tagrb="' + esc(j.id) + '">回滚</button>')
+      + '</div>').join('');
+    box.querySelectorAll('[data-tagrb]').forEach(b => {
+      b.addEventListener('click', () => rollbackTags(b.dataset.tagrb));
+    });
+  }catch(e){
+    box.innerHTML = '<div class="hintline">读取记录失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function rollbackTags(jid){
+  if(!confirm('确认把这批标签恢复成修正前的原文？\n（只回滚标签文字，文件其它内容不受影响）')) return;
+  try{
+    const r = await api('/api/tags/rollback', {id: jid});
+    if(!r.ok) return toast(r.error || '回滚失败', 'err');
+    toast(`已回滚 ${r.restored || 0} 个文件的标签` + (r.skipped && r.skipped.length ? `，跳过 ${r.skipped.length}` : ''), 'ok');
+    scanTags();
+  }catch(e){
+    toast('回滚失败：' + e.message, 'err');
+  }
 }
 
 /* ---------------- 标签页：文件 / 照片 / 音乐 ---------------- */

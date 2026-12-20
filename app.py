@@ -25,7 +25,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from core import __version__ as VERSION  # noqa: E402
-from core import engine, exif, id3, llm, rules, shell_ext, text_norm, validate   # noqa: E402
+from core import engine, exif, id3, llm, rules, shell_ext, tagfix, text_norm, validate   # noqa: E402   # modified: tagfix 标签修正
 
 WEB = os.path.join(BASE, 'web')
 HOST = '127.0.0.1'
@@ -698,6 +698,95 @@ class Api:
     def music_scan(payload):
         return Api._media_scan(payload, Api.AUDIO_EXT, photo=False)
 
+    # ---------- 音乐标签修正（繁体 -> 简体） ----------
+    # modified: 只动标签文本，不改文件名；写盘走 tagfix（临时文件+fsync+原子替换+回读校验），
+    # 每批留 tag journal 可回滚。与 /api/execute 的改名日志分开存放。
+    @staticmethod
+    def _tag_root(payload):
+        if not isinstance(payload.get('root', ''), str):
+            return None, {'ok': False, 'error': 'root 必须是字符串'}
+        root = (payload.get('root') or '').strip().strip('"')
+        if not root:
+            return None, {'ok': False, 'error': '请先填写目录'}
+        ok, why = engine.check_root_allowed(root)
+        if not ok:
+            return None, {'ok': False, 'error': why, 'need_auth': '尚未授权' in why}
+        if not os.path.isdir(root):
+            return None, {'ok': False, 'error': '目录不存在'}
+        return os.path.abspath(root), None
+
+    @staticmethod
+    def tags_scan(payload):
+        root, err = Api._tag_root(payload)
+        if err:
+            return err
+        recursive = bool(payload.get('recursive', True))
+        exts = [e for e in Api.AUDIO_EXT if e in tagfix.EXT_FORMATS]
+        items, truncated = engine.scan(root, recursive, False, '', ';'.join(exts), '')
+        out = []
+        with_meta = 0
+        for it in items:
+            meta = id3.read_meta(it['path'])
+            if meta:
+                with_meta += 1
+            ch = tagfix.changes_for_meta(meta)
+            if not ch:
+                continue
+            out.append({
+                'name': it['name'], 'path': it['path'], 'dir': it['dir'],
+                'fields': [{'key': k, 'label': tagfix.FIELD_LABELS[k],
+                            'old': v[0], 'new': v[1]} for k, v in ch.items()],
+            })
+        return {'ok': True, 'root': root, 'scanned': len(items), 'with_meta': with_meta,
+                'changed': len(out), 'truncated': truncated, 'items': out}
+
+    @staticmethod
+    def tags_apply(payload):
+        root, err = Api._tag_root(payload)
+        if err:
+            return err
+        raw_items = payload.get('items') or []
+        if not isinstance(raw_items, list) or not raw_items:
+            return {'ok': False, 'error': '没有勾选任何条目'}
+        # 只允许改 root 目录之内的文件（扫描来源），避免被构造请求改到别处
+        root_nc = os.path.normcase(root) + os.sep
+        items = []
+        for it in raw_items:
+            path = it.get('path') if isinstance(it, dict) else None
+            if not isinstance(path, str) or not path.strip():
+                items.append({'path': ''})
+                continue
+            ap = os.path.abspath(path)
+            if not os.path.normcase(ap).startswith(root_nc):
+                items.append({'path': ap, '_outside': True})
+                continue
+            items.append({'path': ap})
+        outside = [x for x in items if x.get('_outside')]
+        for x in outside:
+            x.pop('_outside', None)
+            x['path'] = x.get('path', '')
+        if outside:
+            return {'ok': False, 'error': '有条目不在当前目录内，已拒绝'}
+        try:
+            return tagfix.apply_batch(root, items, note='')
+        except Exception as e:
+            traceback.print_exc()
+            return {'ok': False, 'error': '标签修正失败：%s: %s' % (type(e).__name__, e)}
+
+    @staticmethod
+    def tags_rollback(payload):
+        jid = payload.get('id') or ''
+        if not isinstance(jid, str):
+            return {'ok': False, 'error': '记录 id 无效'}
+        try:
+            return tagfix.rollback(jid)
+        except ValueError as e:
+            return {'ok': False, 'error': str(e)}
+
+    @staticmethod
+    def tag_journals():
+        return {'ok': True, 'items': tagfix.list_journals(12)}
+
     @staticmethod
     def _media_scan(payload, exts, photo):
         if not isinstance(payload.get('root', ''), str):
@@ -1016,6 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(Api.state())
             elif path == '/api/journals':
                 self._send(Api.journals())
+            elif path == '/api/tag_journals':       # modified: 标签修正历史
+                self._send(Api.tag_journals())
             elif path == '/api/noise':
                 self._send(Api.noise_get())
             elif path == '/api/shell':
@@ -1057,6 +1148,9 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/scan': Api.scan,
                 '/api/photos/scan': Api.photo_scan,   # modified: 照片标签页
                 '/api/music/scan': Api.music_scan,     # modified: 音乐标签页
+                '/api/tags/scan': Api.tags_scan,       # modified: 标签修正扫描
+                '/api/tags/apply': Api.tags_apply,     # modified: 标签修正执行
+                '/api/tags/rollback': Api.tags_rollback,  # modified: 标签修正回滚
                 '/api/preview': Api.preview,
                 '/api/execute': Api.execute,
                 '/api/rollback': Api.rollback,
