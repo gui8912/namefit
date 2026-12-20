@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""JPEG / PNG / 常见图片的轻量元数据读取（纯标准库，不依赖 Pillow）。
+"""JPEG / PNG / TIFF / WebP / HEIC 的轻量元数据读取（纯标准库，不依赖 Pillow）。
 
 只取重命名要用的几项：拍摄时间、相机厂商与型号、像素尺寸。
 不做写入、不解析缩略图、不碰 GPS。认不出的格式返回空字典，
@@ -24,6 +24,8 @@ TAG_DT_ORIGINAL = 0x9003
 TAG_DT_DIGITIZED = 0x9004
 TAG_PIXEL_X = 0xA002
 TAG_PIXEL_Y = 0xA003
+TAG_IMAGE_WIDTH = 0x0100
+TAG_IMAGE_LENGTH = 0x0101
 
 # type -> 单元素字节数
 _TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8}
@@ -110,7 +112,8 @@ def _parse_tiff(tiff):
     if magic != 42:
         return {}
     ifd0_tags = {TAG_MAKE: 'make', TAG_MODEL: 'model', TAG_DATETIME: 'datetime',
-                 TAG_EXIF_IFD: '_exif'}
+                 TAG_EXIF_IFD: '_exif',
+                 TAG_IMAGE_WIDTH: 'width', TAG_IMAGE_LENGTH: 'height'}
     exif_tags = {TAG_DT_ORIGINAL: 'datetime_original',
                  TAG_DT_DIGITIZED: 'datetime_digitized',
                  TAG_PIXEL_X: 'width', TAG_PIXEL_Y: 'height'}
@@ -168,6 +171,250 @@ def _png_size(f):
     return {'width': w, 'height': h}
 
 
+# ============================================================
+# WebP：RIFF 容器（VP8X / VP8 / VP8L 取尺寸，EXIF 块取拍摄信息）
+# ============================================================
+
+def _webp_meta(data):
+    if len(data) < 12 or data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+        return {}
+    out = {}
+    exif_chunk = None
+    pos = 12
+    total = len(data)
+    while pos + 8 <= total:
+        fourcc = data[pos:pos + 4]
+        size = struct.unpack('<I', data[pos + 4:pos + 8])[0]
+        start = pos + 8
+        end = start + size
+        if end > total or end < start:
+            break
+        if fourcc == b'VP8X' and size >= 10:
+            w = int.from_bytes(data[start + 4:start + 7], 'little') + 1
+            h = int.from_bytes(data[start + 7:start + 10], 'little') + 1
+            out['width'], out['height'] = w, h
+        elif fourcc == b'VP8 ' and size >= 10 and 'width' not in out:
+            if data[start + 3:start + 6] == b'\x9d\x01\x2a':
+                w = struct.unpack('<H', data[start + 6:start + 8])[0] & 0x3FFF
+                h = struct.unpack('<H', data[start + 8:start + 10])[0] & 0x3FFF
+                if w and h:
+                    out['width'], out['height'] = w, h
+        elif fourcc == b'VP8L' and size >= 5 and 'width' not in out:
+            if data[start] == 0x2F:
+                bits = struct.unpack('<I', data[start + 1:start + 5])[0]
+                out['width'] = (bits & 0x3FFF) + 1
+                out['height'] = ((bits >> 14) & 0x3FFF) + 1
+        elif fourcc == b'EXIF' and exif_chunk is None:
+            exif_chunk = data[start:end]
+        pos = end + (size & 1)
+    if exif_chunk:
+        seg = exif_chunk[6:] if exif_chunk[:6] == b'Exif\x00\x00' else exif_chunk
+        for k, v in _parse_tiff(seg).items():
+            out.setdefault(k, v)            # 容器尺寸优先，EXIF 只补时间/机型
+    return out
+
+
+# ============================================================
+# HEIC / HEIF：ISO BMFF，从 meta 的 iinf/iloc 找 Exif 数据项，
+# 从 iprp(ipco ispe + ipma) 取主图尺寸
+# ============================================================
+
+def _bmff_boxes(data, start, end):
+    pos = start
+    while pos + 8 <= end:
+        size = struct.unpack('>I', data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        hdr = 8
+        if size == 1:
+            if pos + 16 > end:
+                break
+            size = struct.unpack('>Q', data[pos + 8:pos + 16])[0]
+            hdr = 16
+        elif size == 0:
+            size = end - pos
+        if size < hdr or pos + size > end:
+            break
+        yield typ, pos + hdr, pos + size, pos
+        pos += size
+
+
+def _u_be(data, pos, n):
+    if n <= 0 or pos < 0 or pos + n > len(data):
+        return 0
+    return int.from_bytes(data[pos:pos + n], 'big')
+
+
+def _heif_locations(data, start, end, target):
+    """从 iloc 里取某 item 的 (文件偏移, 长度) 列表。只做 construction_method=0。"""
+    if start + 6 > end:
+        return []
+    ver = data[start]
+    b0, b1 = data[start + 4], data[start + 5]
+    off_size = (b0 >> 4) & 0xF
+    len_size = b0 & 0xF
+    base_size = (b1 >> 4) & 0xF
+    idx_size = (b1 & 0xF) if ver in (1, 2) else 0
+    q = start + 6
+    if ver < 2:
+        count = _u_be(data, q, 2); q += 2
+    else:
+        count = _u_be(data, q, 4); q += 4
+    res = []
+    for _ in range(min(count, 4096)):
+        iid = _u_be(data, q, 4 if ver >= 2 else 2)
+        q += 4 if ver >= 2 else 2
+        method = 0
+        if ver in (1, 2):
+            method = _u_be(data, q, 2) & 0xF
+            q += 2
+        q += 2                                  # data_reference_index
+        base = _u_be(data, q, base_size); q += base_size
+        ecount = _u_be(data, q, 2); q += 2
+        for _ in range(min(ecount, 256)):
+            if idx_size:
+                q += idx_size
+            off = _u_be(data, q, off_size); q += off_size
+            ln = _u_be(data, q, len_size); q += len_size
+            if iid == target and method == 0:
+                res.append((base + off, ln))
+        if q > end:
+            break
+    return res
+
+
+def _heif_exif_tiff(payload):
+    """Exif 数据项：前 4 字节是到 TIFF 头的偏移（各家写法有出入，多候选尝试）。"""
+    if len(payload) < 8:
+        return {}
+    try:
+        off = struct.unpack('>I', payload[:4])[0]
+    except struct.error:
+        return {}
+    for cand in (4 + off, off, 4, 10):
+        if cand < 0 or cand + 8 > len(payload):
+            continue
+        seg = payload[cand:]
+        if seg[:6] == b'Exif\x00\x00':
+            seg = seg[6:]
+        if seg[:2] not in (b'II', b'MM'):
+            continue
+        parsed = _parse_tiff(seg)
+        if parsed:
+            return parsed
+    i = payload.find(b'Exif\x00\x00')
+    if i >= 0:
+        return _parse_tiff(payload[i + 6:])
+    for magic in (b'II*\x00', b'MM\x00*'):
+        i = payload.find(magic)
+        if i >= 0:
+            return _parse_tiff(payload[i:])
+    return {}
+
+
+def _heif_dims(data, start, end, primary_id):
+    props = []
+    ipma = None
+    for typ, cs, ce, _ in _bmff_boxes(data, start, end):
+        if typ == b'ipco':
+            for t2, p2, e2, _ in _bmff_boxes(data, cs, ce):
+                props.append((t2, p2, e2))
+        elif typ == b'ipma':
+            ipma = (cs, ce)
+    if not props:
+        return {}
+    assoc = []
+    if ipma and ipma[0] + 8 <= ipma[1]:
+        s, e = ipma
+        ver = data[s]
+        q = s + 8
+        count = struct.unpack('>I', data[s + 4:s + 8])[0]
+        for _ in range(min(count, 1024)):
+            if q + 2 > e:
+                break
+            iid = _u_be(data, q, 4 if ver >= 1 else 2)
+            q += 4 if ver >= 1 else 2
+            if q >= e:
+                break
+            ac = data[q]; q += 1
+            for _ in range(ac):
+                if q + (2 if ver >= 1 else 1) > e:
+                    break
+                if ver >= 1:
+                    idx = _u_be(data, q, 2) & 0x7FFF; q += 2
+                else:
+                    idx = data[q] & 0x7F; q += 1
+                if primary_id is not None and iid == primary_id and 1 <= idx <= len(props):
+                    assoc.append(props[idx - 1])
+    chosen = None
+    for pr in assoc:
+        if pr[0] == b'ispe':
+            chosen = pr
+            break
+    if chosen is None:
+        for pr in props:
+            if pr[0] == b'ispe':
+                chosen = pr
+                break
+    if chosen and chosen[2] - chosen[1] >= 12:
+        w, h = struct.unpack('>II', data[chosen[1] + 4:chosen[1] + 12])
+        if w and h:
+            return {'width': w, 'height': h}
+    return {}
+
+
+def _heif_meta(data):
+    total = len(data)
+    meta = None
+    for typ, ps, pe, _pos in _bmff_boxes(data, 0, total):
+        if typ == b'meta':
+            meta = (ps, pe)
+            break
+        if typ == b'mdat':
+            break
+    if not meta or meta[0] + 4 > meta[1]:
+        return {}
+    body = meta[0] + 4                      # meta 是 FullBox
+    iinf = iloc = iprp = None
+    pitm_id = None
+    for typ, ps, pe, _pos in _bmff_boxes(data, body, meta[1]):
+        if typ == b'pitm' and ps + 6 <= pe:
+            pitm_id = _u_be(data, ps + 4, 4 if data[ps] >= 1 else 2)
+        elif typ == b'iinf':
+            iinf = (ps, pe)
+        elif typ == b'iloc':
+            iloc = (ps, pe)
+        elif typ == b'iprp':
+            iprp = (ps, pe)
+    out = {}
+    if iprp:
+        out.update(_heif_dims(data, iprp[0], iprp[1], pitm_id))
+    exif_id = None
+    if iinf and iinf[0] + 6 <= iinf[1]:
+        ps, pe = iinf
+        ver = data[ps]
+        header = 6 if ver == 0 else 8
+        for typ, cs, ce, _ in _bmff_boxes(data, ps + header, pe):
+            if typ != b'infe' or cs + 8 > ce:
+                continue
+            iver = data[cs]
+            id_size = 4 if iver >= 3 else 2
+            p = cs + 4
+            item_id = _u_be(data, p, id_size)
+            p += id_size + 2                # item_protection_index
+            if data[p:p + 4] == b'Exif' and exif_id is None:
+                exif_id = item_id
+    if exif_id is not None and iloc:
+        payload = b''
+        for off, ln in _heif_locations(data, iloc[0], iloc[1], exif_id):
+            if off < 0 or ln <= 0 or off + ln > total:
+                continue
+            payload += data[off:off + ln]
+        if payload:
+            for k, v in _heif_exif_tiff(payload).items():
+                out.setdefault(k, v)
+    return out
+
+
 def read_meta(path):
     """
     读取图片元数据。返回 dict，可能含：
@@ -179,12 +426,18 @@ def read_meta(path):
         if not os.path.isfile(path):
             return {}
         with open(path, 'rb') as f:
-            head = f.read(8)
+            head = f.read(16)
             f.seek(0)
             if head[:2] == b'\xff\xd8':
                 return _jpeg_exif(f) or {}
             if head[:8] == b'\x89PNG\r\n\x1a\n':
                 return _png_size(f) or {}
+            if head[:2] in (b'II', b'MM'):
+                return _parse_tiff(f.read(_MAX_READ))           # TIFF：本身就是 TIFF 头
+            if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+                return _webp_meta(f.read(_MAX_READ)) or {}
+            if head[4:8] == b'ftyp':
+                return _heif_meta(f.read(_MAX_READ)) or {}
             return {}
     except (OSError, struct.error, ValueError, IndexError):
         return {}

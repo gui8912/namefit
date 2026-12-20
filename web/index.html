@@ -680,7 +680,7 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}（可写 {seq:3} 补零）</span>
       </div>
       <div class="medialist" id="photoList">
-        <div class="mediempty">选好目录后点「扫描照片」；时间优先取 EXIF，其次从文件名识别（mmexport / 微信图片 / Screenshot / IMG_ 等），最后回退到文件修改时间。</div>
+        <div class="mediempty">选好目录后点「扫描照片」；时间优先取 EXIF，其次从文件名识别（mmexport / 微信图片 / Screenshot / IMG_ 等），最后回退到文件修改时间。同名的 .mov（实况照片）与 .xmp / .aae 侧车会随照片一起改名。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="photoPick"></span>
@@ -706,10 +706,11 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <button class="btn ghost" id="musicOnlyConflict" onclick="toggleMediaOnlyConflict('music')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
         <button class="btn" onclick="openTagFix()" title="把当前音乐目录里标签（标题/歌手/专辑等）的繁体字改成简体：先看清单再执行，可按批回滚">修正标签</button>
+        <button class="btn" onclick="openFillFix()" title="从文件名推断缺失的标题/歌手，并清理下载命名带来的尾巴（如 -886612-320、[320K]）：先看建议清单再执行，可按批回滚">补全标签</button>
         <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {disc} {genre} {name} {seq}（可写 {track:2} 补零）</span>
       </div>
       <div class="medialist" id="musicList">
-        <div class="mediempty">支持 MP3 / FLAC / M4A / WMA；读不到标签的会标「无标签」，可用原文件名兜底。</div>
+        <div class="mediempty">支持 MP3 / FLAC / M4A / WMA / OGG / WAV 标签读取（后两者仅读取）；读不到标签的会标「无标签」，可用原文件名兜底。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="musicPick"></span>
@@ -771,9 +772,13 @@ details.cfg .inner{padding:0 11px 11px}
 <!-- 音乐标签修正（繁体 -> 简体） -->
 <div class="mask" id="maskTags">
   <div class="modal" style="width:min(940px,96vw)">
-    <h3>修正音乐标签（繁体 → 简体）</h3>
+    <h3 id="tagTitle">修正音乐标签（繁体 → 简体）</h3>
     <div class="body">
-      <div class="warn">只把标签文字里的繁体字改成简体（标题 / 歌手 / 专辑 / 专辑歌手 / 流派），
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <button class="btn sm" id="tagModeFix" onclick="setTagMode('fix')">繁体 → 简体</button>
+        <button class="btn sm ghost" id="tagModeFill" onclick="setTagMode('fill')">按文件名补全 / 清理尾巴</button>
+      </div>
+      <div class="warn" id="tagWarn">只把标签文字里的繁体字改成简体（标题 / 歌手 / 专辑 / 专辑歌手 / 流派），
         不改文件名、不动音频数据。先看清单再执行；写盘采用临时文件 + 原子替换，执行后可在下方记录里整批回滚。</div>
       <div id="tagHead" class="hintline" style="margin-bottom:8px"></div>
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
@@ -3454,13 +3459,32 @@ async function aiSuggest(){
 
 /* ---------------- 音乐标签修正（繁体 -> 简体） ---------------- */
 // 只改标签文字（标题/歌手/专辑/专辑歌手/流派），调用 /api/tags/*；日志在 data/tag_journals。
-const TAGFIX = {items: [], root: '', stat: null, busy: false};
+const TAGFIX = {items: [], root: '', stat: null, busy: false, mode: 'fix'};
 
-function openTagFix(){
+function openTagFix(){ openTagModal('fix'); }
+function openFillFix(){ openTagModal('fill'); }
+
+function openTagModal(mode){
   const root = $('musicPath').value.trim();
-  if(!root) return toast('请先在上面填写音乐目录，再点「修正标签」', 'err');
+  if(!root) return toast('请先在上面填写音乐目录，再点「' + (mode === 'fill' ? '补全标签' : '修正标签') + '」', 'err');
   TAGFIX.root = root;
+  TAGFIX.mode = mode;
+  TAGFIX.items = [];
+  TAGFIX.stat = null;
   openMask('maskTags');
+  setTagMode(mode, true);
+}
+
+function setTagMode(mode, keepScan){
+  TAGFIX.mode = (mode === 'fill') ? 'fill' : 'fix';
+  const fill = TAGFIX.mode === 'fill';
+  if($('tagModeFix')) $('tagModeFix').className = 'btn sm' + (fill ? ' ghost' : '');
+  if($('tagModeFill')) $('tagModeFill').className = 'btn sm' + (fill ? '' : ' ghost');
+  if($('tagTitle')) $('tagTitle').textContent = fill ? '按文件名补全 / 清理音乐标签' : '修正音乐标签（繁体 → 简体）';
+  if($('tagWarn')) $('tagWarn').textContent = fill
+    ? '从文件名推断缺失的 标题 / 歌手（如「歌手 - 歌名」「歌名-歌手-886612-320」），并清理标签里的下载尾巴；只改标签、不改文件名、不动音频数据。先看建议清单再执行，写盘同样原子替换并可按批回滚。'
+    : '只把标签文字里的繁体字改成简体（标题 / 歌手 / 专辑 / 专辑歌手 / 流派），不改文件名、不动音频数据。先看清单再执行；写盘采用临时文件 + 原子替换，执行后可在下方记录里整批回滚。';
+  if($('btnTagApply')) $('btnTagApply').textContent = fill ? '执行补全' : '执行修正';
   scanTags();
 }
 
@@ -3468,12 +3492,13 @@ async function scanTags(){
   if(TAGFIX.busy) return;
   TAGFIX.busy = true;
   const box = $('tagList');
-  $('tagHead').textContent = '正在读取标签：' + TAGFIX.root + '（曲库大时要等一会儿）…';
+  const fillMode = TAGFIX.mode === 'fill';
+  $('tagHead').textContent = (fillMode ? '正在按文件名分析标签：' : '正在读取标签：') + TAGFIX.root + '（曲库大时要等一会儿）…';
   $('tagPick').textContent = '';
-  box.innerHTML = '<div style="padding:16px;color:var(--muted)">正在扫描标签…</div>';
+  box.innerHTML = '<div style="padding:16px;color:var(--muted)">' + (fillMode ? '正在分析文件名…' : '正在扫描标签…') + '</div>';
   $('btnTagApply').disabled = true;
   try{
-    const r = await api('/api/tags/scan', {root: TAGFIX.root, recursive: !!$('musicRecursive').checked});
+    const r = await api(fillMode ? '/api/tags/suggest' : '/api/tags/scan', {root: TAGFIX.root, recursive: !!$('musicRecursive').checked});
     if(!r.ok){
       TAGFIX.items = []; TAGFIX.stat = null;
       box.innerHTML = '<div style="padding:16px;color:#ffb3b3">' + esc(r.error || '扫描失败') + '</div>';
@@ -3495,19 +3520,22 @@ function renderTagFix(){
   const items = TAGFIX.items;
   const st = TAGFIX.stat || {};
   const totalFields = items.reduce((a, x) => a + x.fields.length, 0);
+  const fillMode = TAGFIX.mode === 'fill';
   $('tagHead').textContent = TAGFIX.root
     ? `扫描 ${st.scanned || 0} 个音频文件（读到标签 ${st.with_meta || 0} 个）`
       + (st.truncated ? '，已达扫描上限（仅显示部分）' : '')
-      + `；${items.length} 个文件的标签含繁体字，共 ${totalFields} 处待修正。`
+      + (fillMode ? `；${items.length} 个文件可从文件名补全或清理标签，共 ${totalFields} 处建议。`
+                   : `；${items.length} 个文件的标签含繁体字，共 ${totalFields} 处待修正。`)
     : '';
   const box = $('tagList');
   if(!items.length){
-    box.innerHTML = '<div style="padding:16px;color:var(--muted)">全部音乐标签已经是规范简体，无需修正。</div>';
+    box.innerHTML = '<div style="padding:16px;color:var(--muted)">'
+      + (fillMode ? '没有可从文件名补全或需要清理尾巴的标签。' : '全部音乐标签已经是规范简体，无需修正。') + '</div>';
   }else{
     box.innerHTML = items.map((it, i) => {
       const rows = it.fields.map(f =>
         '<div class="tagline"><span class="tfl">' + esc(f.label) + '</span>'
-        + '<span class="told">' + esc(f.old) + '</span><span class="tarw">→</span>'
+        + '<span class="told">' + esc(f.old || '（空）') + '</span><span class="tarw">→</span>'
         + '<span class="tnew">' + esc(f.new) + '</span></div>').join('');
       return '<label class="tagitem" data-ti="' + i + '">'
         + '<div class="tagtop"><input type="checkbox" data-tgchk="' + i + '"' + (it.picked ? ' checked' : '') + '>'
@@ -3606,8 +3634,8 @@ function pollTagJob(jid, kind, onDone){
   tick();
 }
 
-function finishTagApply(r){
-  let msg = `已修正 ${r.done || 0} 个文件的标签`;
+function finishTagApply(r, fillMode){
+  let msg = (fillMode ? `已补全 ${r.done || 0} 个文件的标签` : `已修正 ${r.done || 0} 个文件的标签`);
   if(r.skipped && r.skipped.length) msg += `，跳过 ${r.skipped.length}`;
   if(r.failed && r.failed.length) msg += `，失败 ${r.failed.length}`;
   if(r.error) msg += '；' + r.error;
@@ -3629,18 +3657,27 @@ function finishTagApply(r){
 async function applyTags(){
   const picks = TAGFIX.items.filter(x => x.picked);
   if(!picks.length) return toast('没有勾选任何条目', 'err');
-  if(!confirm(`确认修改 ${picks.length} 个音频文件的标签（繁体 → 简体）？\n只改标签文字、不动音频；执行后可在「最近修正记录」整批回滚。`)) return;
+  const fillMode = TAGFIX.mode === 'fill';
+  if(!confirm(fillMode
+      ? `确认给 ${picks.length} 个音频文件补全 / 清理标签（标题、歌手）？\n只改标签文字、不碰音频；执行后可在「最近修正记录」整批回滚。`
+      : `确认修改 ${picks.length} 个音频文件的标签（繁体 → 简体）？\n只改标签文字、不动音频；执行后可在「最近修正记录」整批回滚。`)) return;
   $('btnTagApply').disabled = true;
   $('tagPick').textContent = '';
   showTagProg({phase: 'preparing', check_total: picks.length, checked: 0});
   try{
-    const r = await api('/api/tags/apply', {root: TAGFIX.root, items: picks.map(x => ({path: x.path}))});
+    const body = fillMode
+      ? {root: TAGFIX.root, items: picks.map(x => ({
+          path: x.path,
+          values: Object.fromEntries(x.fields.map(f => [f.key, f.new])),
+        }))}
+      : {root: TAGFIX.root, items: picks.map(x => ({path: x.path}))};
+    const r = await api(fillMode ? '/api/tags/fill' : '/api/tags/apply', body);
     if(!r.ok){ hideTagProgSoon(0); toast(r.error || '启动失败', 'err'); updateTagPick(); return; }
-    if(!r.started){ finishTagApply(r); return; }     // 兼容旧后端同步返回
-    pollTagJob(r.journal_id, 'apply', res => finishTagApply(res));
+    if(!r.started){ finishTagApply(r, fillMode); return; }     // 兼容旧后端同步返回
+    pollTagJob(r.journal_id, 'apply', res => finishTagApply(res, fillMode));
   }catch(e){
     hideTagProgSoon(0);
-    toast('标签修正失败：' + e.message, 'err');
+    toast((fillMode ? '标签补全失败：' : '标签修正失败：') + e.message, 'err');
     updateTagPick();
   }
 }
@@ -3664,7 +3701,8 @@ async function loadTagHist(){
     box.innerHTML = items.map(j => {
       const st = j.running ? ' · 进行中/中断' : '';
       const canRb = !j.rolled_back && (j.done || 0) > 0 && !j.running;
-      return '<div class="taghist"><span>' + esc(j.created_str || '') + ' · 修正 ' + (j.done || 0) + '/' + (j.total || 0) + ' 个'
+      const act = j.kind === 'fill' ? '补全' : '修正';
+      return '<div class="taghist"><span>' + esc(j.created_str || '') + ' · ' + act + ' ' + (j.done || 0) + '/' + (j.total || 0) + ' 个'
       + st + (j.rolled_back ? ' · 已回滚' : '') + '</span><span class="hspacer"></span>'
       + (canRb ? '<button class="btn sm ghost" data-tagrb="' + esc(j.id) + '">回滚</button>' : '')
       + '</div>';
@@ -3843,7 +3881,8 @@ async function scanMedia(kind){
     buildMediaRows(kind);
     const extra = isPhoto
       ? ('，其中 ' + (r.with_meta || 0) + ' 张有 EXIF 时间'
-         + (r.from_filename ? '、' + r.from_filename + ' 张从文件名识别' : ''))
+         + (r.from_filename ? '、' + r.from_filename + ' 张从文件名识别' : '')
+         + (r.sidecar_total ? '、随行文件 ' + r.sidecar_total + ' 个（.mov/.xmp/.aae）' : ''))
       : ('，其中 ' + (r.with_meta || 0) + ' 个读到标签' + (st.health ? '；' + st.health : ''));
     toast('扫描到 ' + (r.count || 0) + ' 个文件' + extra + (r.truncated ? '（已达上限截断）' : ''), 'ok');
   }catch(e){ toast('扫描失败：' + e.message, 'err'); }
@@ -3910,7 +3949,9 @@ function mediaMetaText(kind, r){
     if(sh) t += ' 时差' + (sh > 0 ? '+' : '') + sh + '分';
     const cam = [r.make, r.model].filter(Boolean).join(' ');
     const size = (r.width && r.height) ? (r.width + '×' + r.height) : '';
-    return [t, cam, size].filter(Boolean).join(' · ');
+    const side = (r.sidecars && r.sidecars.length)
+      ? '随行 ' + r.sidecars.map(x => String(x.ext).toLowerCase()).join('/') : '';
+    return [t, cam, size, side].filter(Boolean).join(' · ');
   }
   const bits = [];
   if(r.album) bits.push(r.album);
@@ -4043,10 +4084,23 @@ function updateMediaFoot(kind){
 
 async function executeMedia(kind){
   const st = MEDIA[kind];
-  const picks = st.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name)
-    .map(r => ({src: r.path, new_name: r.new_name, old_name: r.old_name}));
+  const changed = st.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name);
+  const picks = changed.map(r => ({src: r.path, new_name: r.new_name, old_name: r.old_name}));
   if(!picks.length) return toast('没有可执行的条目', 'err');
-  if(!confirm('确认对 ' + picks.length + ' 个文件执行改名？')) return;
+  // modified: 照片的同名随行文件（.mov 实况 / .xmp / .aae 侧车）跟主图一起改到新主名
+  let nSide = 0;
+  if(kind === 'photo'){
+    changed.forEach(r => {
+      if(!r.sidecars || !r.sidecars.length) return;
+      const base = r.new_name.replace(/\.[^.]+$/, '');
+      r.sidecars.forEach(sc => {
+        picks.push({src: sc.path, new_name: base + sc.ext, old_name: sc.name, sidecar: true});
+        nSide++;
+      });
+    });
+  }
+  if(!confirm('确认对 ' + picks.length + ' 个文件执行改名？'
+      + (nSide ? '（含 ' + nSide + ' 个随行文件 .mov/.xmp/.aae）' : ''))) return;
   try{
     const r = await api('/api/execute', {
       sid: st.sid, root: st.root, items: picks,

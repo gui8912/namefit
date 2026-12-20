@@ -73,9 +73,31 @@ def _syncsafe_enc(n):
     return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
 
 
-def _rewrite_id3(data, values):
+def _id3_new_frames(values, ver, seen):
+    """给缺失字段生成 UTF-16+BOM 文本帧（v2.3 / v2.4）。"""
+    out = bytearray()
+    for key, fid in _ID3_FRAMES.items():
+        nv = values.get(key)
+        if not nv:
+            continue
+        fb = fid.encode('ascii')
+        if fb in seen:
+            continue
+        blob = b'\x01\xff\xfe' + str(nv).encode('utf-16-le')
+        fsize_b = _syncsafe_enc(len(blob)) if ver == 4 else struct.pack('>I', len(blob))
+        out += fb + fsize_b + b'\x00\x00' + blob
+        seen.add(fb)
+    return bytes(out)
+
+
+def _rewrite_id3(data, values, create=False):
     if data[:3] != b'ID3' or len(data) < 10:
-        raise TagError('缺少 ID3v2 标签头')
+        if not create:
+            raise TagError('缺少 ID3v2 标签头')
+        body = _id3_new_frames(values, 3, set())
+        if not body:
+            return None
+        return b'ID3\x03\x00\x00' + _syncsafe_enc(len(body)) + body + data
     ver, flags = data[3], data[5]
     if ver not in (3, 4):
         raise TagError('仅支持 ID3v2.3 / v2.4（当前 v2.%d）' % ver)
@@ -90,6 +112,7 @@ def _rewrite_id3(data, values):
     out = bytearray()
     pos = 0
     changed = False
+    seen = set()
     while pos + 10 <= len(body):
         fid_b = body[pos:pos + 4]
         if fid_b[0] == 0:          # padding 起点，后面原样保留
@@ -102,6 +125,7 @@ def _rewrite_id3(data, values):
             raise TagError('ID3 帧长度异常，未自动修改')
         fflags = body[pos + 8:pos + 10]
         payload = body[pos + 10:pos + 10 + fsize]
+        seen.add(fid_b)
         key = key_by_fid.get(fid_b.decode('ascii', 'replace'))
         nv = values.get(key) if key else None
         if nv is not None:
@@ -117,8 +141,12 @@ def _rewrite_id3(data, values):
                 continue
         out += body[pos:pos + 10 + fsize]
         pos += 10 + fsize
+    new_frames = _id3_new_frames(values, ver, seen) if create else b''
+    if new_frames:
+        changed = True
     if not changed:
         return None
+    out += new_frames
     out += body[pos:]
     new_body = bytes(out)
     hdr = b'ID3' + bytes([ver, 0, 0]) + _syncsafe_enc(len(new_body))
@@ -133,7 +161,7 @@ _FLAC_KEYS = {'title': 'TITLE', 'artist': 'ARTIST', 'album': 'ALBUM',
               'album_artist': 'ALBUMARTIST', 'genre': 'GENRE'}
 
 
-def _rewrite_vorbis(block, values):
+def _rewrite_vorbis(block, values, create=False):
     keymap = {v: k for k, v in _FLAC_KEYS.items()}
     try:
         pos = 0
@@ -145,6 +173,7 @@ def _rewrite_vorbis(block, values):
         if count > 4096:
             raise TagError('Vorbis Comment 条目过多')
         items = []
+        seen_fields = set()
         did = False
         for _ in range(count):
             ln = struct.unpack('<I', block[pos:pos + 4])[0]
@@ -155,6 +184,8 @@ def _rewrite_vorbis(block, values):
             pos += ln
             k, sep, v = raw.partition(b'=')
             field = keymap.get(k.decode('ascii', 'replace').upper()) if sep else None
+            if field:
+                seen_fields.add(field)
             nv = values.get(field) if field else None
             if nv is not None and v.decode('utf-8', 'replace') != nv:
                 raw = k + b'=' + nv.encode('utf-8')
@@ -162,6 +193,13 @@ def _rewrite_vorbis(block, values):
             items.append(raw)
     except struct.error:
         raise TagError('Vorbis Comment 结构损坏')
+    if create:
+        for field, vkey in _FLAC_KEYS.items():
+            nv = values.get(field)
+            if nv and field not in seen_fields:
+                items.append(vkey.encode('ascii') + b'=' + str(nv).encode('utf-8'))
+                seen_fields.add(field)
+                did = True
     if not did:
         return block, False
     nb = struct.pack('<I', len(vendor)) + vendor + struct.pack('<I', len(items))
@@ -170,7 +208,7 @@ def _rewrite_vorbis(block, values):
     return nb, True
 
 
-def _rewrite_flac(data, values):
+def _rewrite_flac(data, values, create=False):
     if data[:4] != b'fLaC':
         raise TagError('不是 FLAC 文件')
     pos = 4
@@ -185,7 +223,7 @@ def _rewrite_flac(data, values):
             raise TagError('FLAC 元数据块损坏')
         block = data[pos + 4:pos + 4 + blen]
         if btype == 4:
-            nb, did = _rewrite_vorbis(block, values)
+            nb, did = _rewrite_vorbis(block, values, create)
             if did:
                 block = nb
                 changed = True
@@ -204,6 +242,7 @@ def _rewrite_flac(data, values):
 # ============================================================
 
 _ASF_ECD_WRITE = {v: k for k, v in id3._ASF_ECD_KEYS.items()}
+_ASF_ECD_ADD = {v: k for k, v in id3._ASF_ECD_KEYS.items()}
 
 
 def _rewrite_asf_cd(content, values):
@@ -234,12 +273,13 @@ def _rewrite_asf_cd(content, values):
     return struct.pack('<5H', *newlens) + b''.join(raws) + tail, True
 
 
-def _rewrite_asf_ecd(content, values):
+def _rewrite_asf_ecd(content, values, create=False):
     if len(content) < 2:
         return content, False
     count = struct.unpack('<H', content[:2])[0]
     pos = 2
     parts = []
+    seen_fields = set()
     changed = False
     for _ in range(count):
         if pos + 2 > len(content):
@@ -257,6 +297,8 @@ def _rewrite_asf_ecd(content, values):
         val = content[pos:pos + vlen]
         pos += vlen
         field = id3._ASF_ECD_KEYS.get(id3._asf_u16(name_raw))
+        if field:
+            seen_fields.add(field)
         nv = values.get(field) if field else None
         if nv is not None and vtype == 0:
             if id3._asf_u16(val) != nv:
@@ -266,12 +308,25 @@ def _rewrite_asf_ecd(content, values):
                 changed = True
         parts.append(struct.pack('<H', nlen) + name_raw
                      + struct.pack('<HH', vtype, len(val)) + val)
+    if create:
+        for field, name in _ASF_ECD_ADD.items():
+            nv = values.get(field)
+            if not nv or field in seen_fields:
+                continue
+            name_raw = name.encode('utf-16-le')
+            val = str(nv).encode('utf-16-le')
+            if len(val) > 0xFFFF or len(name_raw) > 0xFFFF:
+                raise TagError('WMA 标签字段过长')
+            parts.append(struct.pack('<H', len(name_raw)) + name_raw
+                         + struct.pack('<HH', 0, len(val)) + val)
+            count += 1
+            changed = True
     if not changed:
         return content, False
     return struct.pack('<H', count) + b''.join(parts) + content[pos:], True
 
 
-def _rewrite_asf(data, values):
+def _rewrite_asf(data, values, create=False):
     if len(data) < 24 or data[:16] != id3._ASF_HEADER:
         raise TagError('不是 WMA/ASF 文件')
     hsize = struct.unpack('<Q', data[16:24])[0]
@@ -283,6 +338,7 @@ def _rewrite_asf(data, values):
     pos = 6
     objs = []
     changed = False
+    saw_ecd = False
     for _ in range(count):
         if pos + 24 > len(payload):
             raise TagError('ASF 头对象截断')
@@ -294,16 +350,24 @@ def _rewrite_asf(data, values):
         if guid == id3._ASF_CONTENT_DESC:
             content, did = _rewrite_asf_cd(content, values)
         elif guid == id3._ASF_EXT_CONTENT_DESC:
-            content, did = _rewrite_asf_ecd(content, values)
+            saw_ecd = True
+            content, did = _rewrite_asf_ecd(content, values, create)
         else:
             did = False
         if did:
             changed = True
         objs.append((guid, content))
         pos += osize
+    if create and not saw_ecd:
+        extra = {k: v for k, v in values.items()
+                 if k in ('album', 'album_artist', 'genre') and v}
+        if extra:
+            new_ecd, _did = _rewrite_asf_ecd(b'\x00\x00', extra, True)
+            objs.append((id3._ASF_EXT_CONTENT_DESC, new_ecd))
+            changed = True
     if not changed:
         return None
-    new_payload = payload[:4] + rest_hdr
+    new_payload = struct.pack('<I', len(objs)) + rest_hdr   # 对象数可能因新增 ECD 变化
     for guid, content in objs:
         new_payload += guid + struct.pack('<Q', 24 + len(content)) + content
     new_hsize = 24 + len(new_payload)
@@ -368,15 +432,18 @@ def _mp4_item_value(buf, start, end):
     return None, ''
 
 
-def _mp4_rebuild_ilst(buf, start, end, values):
+def _mp4_rebuild_ilst(buf, start, end, values, create=False):
     out = bytearray()
     changed = False
+    seen_keys = set()
     for typ, p, h, s in _b_atoms(buf, start, end):
         key = None
         for fkey, box in _MP4_ITEM_KEYS.items():
             if box == typ:
                 key = fkey
                 break
+        if key:
+            seen_keys.add(key)
         nv = values.get(key) if key else None
         if nv is None:
             out += buf[p:p + s]
@@ -403,10 +470,20 @@ def _mp4_rebuild_ilst(buf, start, end, values):
                         changed = True
             item_parts += raw
         out += _mp4_box(typ, bytes(item_parts)) if item_changed else buf[p:p + s]
+    if create:
+        for fkey, box in _MP4_ITEM_KEYS.items():
+            nv = values.get(fkey)
+            if not nv or fkey in seen_keys:
+                continue
+            data_box = _mp4_box(b'data', struct.pack('>I', 1) + b'\x00\x00\x00\x00'
+                                + str(nv).encode('utf-8'))
+            out += _mp4_box(box, data_box)
+            seen_keys.add(fkey)
+            changed = True
     return bytes(out), changed
 
 
-def _mp4_rebuild_path(buf, start, end, path, values):
+def _mp4_rebuild_path(buf, start, end, path, values, create=False):
     """沿 path 下钻，返回 (重建后的子块串, changed)。"""
     out = bytearray()
     changed = False
@@ -414,13 +491,13 @@ def _mp4_rebuild_path(buf, start, end, path, values):
         raw = buf[p:p + s]
         if not changed and typ == path[0]:
             if len(path) == 1:
-                inner, ch = _mp4_rebuild_ilst(buf, p + h, p + s, values)
+                inner, ch = _mp4_rebuild_ilst(buf, p + h, p + s, values, create)
                 if ch:
                     raw = _mp4_box(typ, inner)
                     changed = True
             else:
                 skip = 4 if typ == b'meta' else 0     # meta 是 fullbox
-                inner, ch = _mp4_rebuild_path(buf, p + h + skip, p + s, path[1:], values)
+                inner, ch = _mp4_rebuild_path(buf, p + h + skip, p + s, path[1:], values, create)
                 if ch:
                     raw = _mp4_box(typ, buf[p + h:p + h + skip] + inner)
                     changed = True
@@ -482,7 +559,7 @@ def _top_atoms(data):
     return res, pos
 
 
-def _rewrite_mp4(data, values):
+def _rewrite_mp4(data, values, create=False):
     if len(data) < 16:
         raise TagError('MP4 文件为空')
     top, tail_start = _top_atoms(data)
@@ -498,7 +575,7 @@ def _rewrite_mp4(data, values):
     if mhdr != 8:
         raise TagError('moov 块为 64 位长度，暂不支持')
     new_payload, changed = _mp4_rebuild_path(
-        data, moff + mhdr, moff + msize, [b'udta', b'meta', b'ilst'], values)
+        data, moff + mhdr, moff + msize, [b'udta', b'meta', b'ilst'], values, create)
     if not changed:
         return None
     new_moov = _mp4_box(b'moov', new_payload)
@@ -522,16 +599,16 @@ def _rewrite_mp4(data, values):
 # 统一入口
 # ============================================================
 
-def rewrite_bytes(fmt, data, values):
-    """按格式重写标签字节；无实际变化返回 None。"""
+def rewrite_bytes(fmt, data, values, create=False):
+    """按格式重写标签字节；无实际变化返回 None。create=True 时允许新增缺失字段。"""
     if fmt == 'id3':
-        return _rewrite_id3(data, values)
+        return _rewrite_id3(data, values, create)
     if fmt == 'flac':
-        return _rewrite_flac(data, values)
+        return _rewrite_flac(data, values, create)
     if fmt == 'asf':
-        return _rewrite_asf(data, values)
+        return _rewrite_asf(data, values, create)
     if fmt == 'mp4':
-        return _rewrite_mp4(data, values)
+        return _rewrite_mp4(data, values, create)
     raise TagError('不支持的标签格式')
 
 
@@ -541,10 +618,11 @@ def _temp_path(path):
     return os.path.join(d, '.' + name + tag)
 
 
-def apply_values(path, values):
+def apply_values(path, values, create=False):
     """把 values（{字段: 新值}）写进文件标签；返回 True 表示真的写了。
 
-    只接受文件里本来就有的字段；写后回读校验，全部字段一致才原子替换原文件。
+    默认只接受文件里本来就有的字段；create=True 时允许新增缺失字段（按文件名补全）。
+    写后回读校验，全部字段一致才原子替换原文件。
     """
     fmt = format_of(path)
     if not fmt:
@@ -554,8 +632,9 @@ def apply_values(path, values):
     for k, v in (values or {}).items():
         if k not in FIELD_LABELS or v is None:
             continue
+        v = str(v)
         cur = str(meta.get(k) or '')
-        if cur == '':
+        if cur == '' and not create:
             continue                      # 文件里没有该字段：不凭空新建
         if cur != v:
             real[k] = v
@@ -563,7 +642,7 @@ def apply_values(path, values):
         return False
     with open(path, 'rb') as f:
         data = f.read()
-    new_data = rewrite_bytes(fmt, data, real)
+    new_data = rewrite_bytes(fmt, data, real, create)
     if new_data is None:
         return False
     # 回读校验：目标字段都变成新值，其余字段与原来一致
@@ -756,12 +835,29 @@ def apply_batch(root, items, note='', state=None, jid=None):
                 skipped.append({'path': path, 'reason': '不支持修改该格式的标签'})
                 _set_state(st, checked=idx + 1)
                 continue
-            ch = changes_for_meta(id3.read_meta(path))
-            if not ch:
-                skipped.append({'path': path, 'reason': '标签已无需修正'})
-                _set_state(st, checked=idx + 1)
-                continue
-            valid.append((path, ch))
+            meta = id3.read_meta(path)
+            explicit = it.get('values') if isinstance(it, dict) else None
+            if isinstance(explicit, dict):
+                ch = {}
+                for k, v in explicit.items():
+                    if k not in FIELD_LABELS or not isinstance(v, str) or not v.strip():
+                        continue
+                    cur = str(meta.get(k) or '')
+                    v = v.strip()
+                    if cur != v:
+                        ch[k] = (cur, v)
+                if not ch:
+                    skipped.append({'path': path, 'reason': '无需补全（已有值或建议为空）'})
+                    _set_state(st, checked=idx + 1)
+                    continue
+                valid.append((path, ch, True))
+            else:
+                ch = changes_for_meta(meta)
+                if not ch:
+                    skipped.append({'path': path, 'reason': '标签已无需修正'})
+                    _set_state(st, checked=idx + 1)
+                    continue
+                valid.append((path, ch, False))
             _set_state(st, checked=idx + 1, current=os.path.basename(path))
         if not valid:
             res = {'ok': False, 'done': 0, 'failed': [], 'skipped': skipped,
@@ -787,15 +883,15 @@ def apply_batch(root, items, note='', state=None, jid=None):
         failed = []
         done = 0
         last_flush = time.time()
-        for idx, (path, ch) in enumerate(valid):
+        for idx, (path, ch, create) in enumerate(valid):
             old = {k: v[0] for k, v in ch.items()}
             new = {k: v[1] for k, v in ch.items()}
             rec = {'path': path, 'old': old, 'new': new, 'ok': False,
-                   'rolled_back': False}
+                   'rolled_back': False, 'mode': 'fill' if create else 'simplify'}
             try:
                 stt = os.stat(path)
                 rec['size'] = stt.st_size
-                wrote = apply_values(path, new)
+                wrote = apply_values(path, new, create=create)
                 rec['ok'] = bool(wrote)
                 if wrote:
                     done += 1
@@ -959,6 +1055,8 @@ def list_journals(limit=20):
                 'running': status == 'running',
                 'rolled_back': bool(j.get('rolled_back')),
                 'restored': j.get('restored', 0),
+                'kind': ('fill' if any(m.get('mode') == 'fill'
+                                       for m in (j.get('moves') or [])) else 'fix'),
             })
         except Exception:
             continue

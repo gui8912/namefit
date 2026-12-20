@@ -25,7 +25,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from core import __version__ as VERSION  # noqa: E402
-from core import engine, exif, id3, llm, rules, shell_ext, tagfix, text_norm, validate   # noqa: E402   # modified: tagfix 标签修正
+from core import engine, exif, id3, llm, rules, shell_ext, tagfill, tagfix, text_norm, validate   # noqa: E402   # modified: tagfix/tagfill 标签修正与补全
 
 WEB = os.path.join(BASE, 'web')
 HOST = '127.0.0.1'
@@ -775,6 +775,73 @@ class Api:
             return {'ok': False, 'error': '标签修正失败：%s: %s' % (type(e).__name__, e)}
 
     @staticmethod
+    def tags_suggest(payload):
+        """按文件名推断缺失的标题/歌手，或清理标签里的下载尾巴（只出建议，不写盘）。"""
+        root, err = Api._tag_root(payload)
+        if err:
+            return err
+        recursive = bool(payload.get('recursive', True))
+        items, truncated = engine.scan(root, recursive, False, '', ';'.join(Api.AUDIO_EXT), '')
+        out = []
+        with_meta = 0
+        for it in items:
+            meta = id3.read_meta(it['path'])
+            if meta:
+                with_meta += 1
+            vals = tagfill.suggest(it['name'], meta)
+            fields = []
+            for k in ('title', 'artist'):
+                v = vals.get(k)
+                if not v:
+                    continue
+                cur = str(meta.get(k) or '')
+                if cur == v:
+                    continue
+                fields.append({'key': k, 'label': tagfix.FIELD_LABELS[k],
+                               'old': cur, 'new': v})
+            if not fields:
+                continue
+            out.append({'name': it['name'], 'path': it['path'], 'dir': it['dir'],
+                        'fields': fields})
+        return {'ok': True, 'root': root, 'scanned': len(items), 'with_meta': with_meta,
+                'changed': len(out), 'truncated': truncated, 'items': out}
+
+    @staticmethod
+    def tags_fill(payload):
+        root, err = Api._tag_root(payload)
+        if err:
+            return err
+        raw = payload.get('items') or []
+        if not isinstance(raw, list) or not raw:
+            return {'ok': False, 'error': '没有勾选任何条目'}
+        root_nc = os.path.normcase(root) + os.sep
+        items = []
+        for it in raw:
+            if not isinstance(it, dict):
+                continue
+            path = it.get('path')
+            vals = it.get('values') if isinstance(it.get('values'), dict) else {}
+            if not isinstance(path, str) or not path.strip():
+                items.append({'path': ''})
+                continue
+            ap = os.path.abspath(path)
+            if not os.path.normcase(ap).startswith(root_nc):
+                return {'ok': False, 'error': '有条目不在当前目录内，已拒绝'}
+            clean = {}
+            for k in ('title', 'artist', 'album', 'album_artist', 'genre'):
+                v = vals.get(k)
+                if isinstance(v, str) and v.strip():
+                    clean[k] = v.strip()
+            items.append({'path': ap, 'values': clean})
+        if not items:
+            return {'ok': False, 'error': '没有勾选任何条目'}
+        try:
+            return tagfix.start_batch(root, items, note='按文件名补全/清理标签')
+        except Exception as e:
+            traceback.print_exc()
+            return {'ok': False, 'error': '标签补全失败：%s: %s' % (type(e).__name__, e)}
+
+    @staticmethod
     def tags_progress(payload):
         jid = payload.get('jid') or payload.get('id') or ''
         if not isinstance(jid, str):
@@ -795,6 +862,58 @@ class Api:
     def tag_journals():
         return {'ok': True, 'items': tagfix.list_journals(12)}
 
+    _SIDECAR_EXTS = ('.mov', '.xmp', '.aae')
+
+    @staticmethod
+    def _find_sidecars(items):
+        """给照片找同目录同名随行文件：Live Photo 的 .mov、修图侧车 .xmp / .aae。
+
+        匹配规则（忽略大小写）：随行文件去扩展名 == 照片主名（IMG_0001.MOV 配
+        IMG_0001.HEIC），或 == 照片完整名（IMG_0001.JPG.XMP）。每个随行文件只挂
+        到第一张匹配的照片上，避免同名不同扩展（jpg+png）时被改两次。
+        """
+        by_dir = {}
+        for it in items:
+            by_dir.setdefault(it['dir'], []).append(it)
+        result = {}
+        for d, its in by_dir.items():
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            side = []
+            for fn in names:
+                low = fn.lower()
+                ext = os.path.splitext(low)[1]
+                if ext not in Api._SIDECAR_EXTS:
+                    continue
+                fp = os.path.join(d, fn)
+                try:
+                    if not os.path.isfile(fp):
+                        continue
+                except OSError:
+                    continue
+                side.append((fn, ext, fp))
+            if not side:
+                continue
+            used = set()
+            for it in its:
+                name = it['name']
+                stem_low = os.path.splitext(name)[0].lower()
+                full_low = name.lower()
+                found = []
+                for fn, ext, fp in side:
+                    if fn in used:
+                        continue
+                    base = fn[:-len(ext)].lower()
+                    if base == stem_low or base == full_low:
+                        found.append({'name': fn, 'ext': fn[len(fn) - len(ext):],
+                                      'path': fp})
+                        used.add(fn)
+                if found:
+                    result[it['path']] = found
+        return result
+
     @staticmethod
     def _media_scan(payload, exts, photo):
         if not isinstance(payload.get('root', ''), str):
@@ -808,6 +927,7 @@ class Api:
             return {'ok': False, 'error': why, 'need_auth': '尚未授权' in why}
 
         items, truncated = engine.scan(root, recursive, False, '', ';'.join(exts), '')
+        side_map = Api._find_sidecars(items) if photo else {}
         out = []
         for it in items:
             base = {'name': it['name'], 'dir': it['dir'], 'path': it['path'],
@@ -831,6 +951,7 @@ class Api:
                     'width': meta.get('width') or 0,
                     'height': meta.get('height') or 0,
                     'has_meta': taken_src == 'exif',
+                    'sidecars': side_map.get(it['path'], []),
                 })
             else:
                 meta = id3.read_meta(it['path'])
@@ -860,6 +981,7 @@ class Api:
                'items': out}
         if photo:
             res['from_filename'] = sum(1 for x in out if x.get('taken_src') == 'filename')
+            res['sidecar_total'] = sum(len(x.get('sidecars') or []) for x in out)
         else:
             # 标签体检：让用户一眼看到缺什么，而不是改完才发现歌手/专辑是空的
             res['missing'] = {
@@ -1180,7 +1302,9 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/photos/scan': Api.photo_scan,   # modified: 照片标签页
                 '/api/music/scan': Api.music_scan,     # modified: 音乐标签页
                 '/api/tags/scan': Api.tags_scan,       # modified: 标签修正扫描
+                '/api/tags/suggest': Api.tags_suggest,  # modified: 从文件名补全标签扫描
                 '/api/tags/apply': Api.tags_apply,     # modified: 标签修正执行（异步）
+                '/api/tags/fill': Api.tags_fill,       # modified: 按文件名补全/清理标签
                 '/api/tags/progress': Api.tags_progress,  # modified: 标签修正/回滚进度
                 '/api/tags/rollback': Api.tags_rollback,  # modified: 标签修正回滚（异步）
                 '/api/preview': Api.preview,

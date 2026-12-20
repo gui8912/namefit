@@ -246,6 +246,32 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(app._SESSION['items']), 1,
                          '授权浏览不能清掉正在处理的清单')
 
+    def test_photo_sidecars_matching(self):
+        d = os.path.join(ROOT, 'sidecar_cases')
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        names = ['IMG_0001.HEIC', 'IMG_0001.MOV', 'IMG_0002.JPG', 'IMG_0002.JPG.xmp',
+                 'IMG_0003.jpg', 'IMG_0003.AAE', 'IMG_0004.png', 'IMG_0004.xmp',
+                 'IMG_0004.jpg', 'IMG_0004.mov', 'OTHER.mov', 'notes.txt']
+        for n in names:
+            with open(os.path.join(d, n), 'wb') as f:
+                f.write(b'x')
+        items = [{'name': n, 'dir': d, 'path': os.path.join(d, n)}
+                 for n in ('IMG_0001.HEIC', 'IMG_0002.JPG', 'IMG_0003.jpg',
+                           'IMG_0004.png', 'IMG_0004.jpg')]
+        m = app.Api._find_sidecars(items)
+        got = {os.path.basename(k): sorted(x['name'] for x in v) for k, v in m.items()}
+        self.assertEqual(got.get('IMG_0001.HEIC'), ['IMG_0001.MOV'])
+        self.assertEqual(got.get('IMG_0002.JPG'), ['IMG_0002.JPG.xmp'])
+        self.assertEqual(got.get('IMG_0003.jpg'), ['IMG_0003.AAE'])
+        # 同名不同扩展：随行文件只挂到第一张，不重复改
+        self.assertEqual(got.get('IMG_0004.png'), ['IMG_0004.mov', 'IMG_0004.xmp'])
+        self.assertNotIn('IMG_0004.jpg', got)
+        self.assertNotIn(os.path.join(d, 'OTHER.mov'),
+                         [x['path'] for v in m.values() for x in v],
+                         '无同名照片的 mov 不能被带上')
+        shutil.rmtree(d, ignore_errors=True)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
