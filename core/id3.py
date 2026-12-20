@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """音乐标签读取：MP3（ID3v2）、FLAC（Vorbis Comment）、M4A/MP4（iTunes ilst）、
-WMA/ASF（Content Description / Extended Content Description），纯标准库。
+WMA/ASF（Content Description / Extended Content Description）、OGG（Vorbis/Opus）、
+WAV（LIST/INFO 与 id3 块），纯标准库。
 
 只取改名与标签修正要用的几项：标题、艺术家、专辑、专辑歌手、流派、曲目号、年份。
 写回见 core/tagfix.py；这里只读，读不到返回空字典，调用方用原文件名兜底。
@@ -371,9 +372,124 @@ def _parse_asf_ext_desc(content, out):
                 out[key] = val
 
 
+# ============================================================
+# OGG（Vorbis / Opus）：OggS 页 + 段表拼包，读第二个包里的注释头
+# ============================================================
+
+def _ogg_packets(f, max_packets=3, max_bytes=2 * 1024 * 1024):
+    """按 Ogg 页的段表（lacing）拼出前几个完整包；页数/字节数都有上限。"""
+    packets = []
+    cur = bytearray()
+    total = 0
+    for _ in range(64):
+        hdr = f.read(27)
+        if len(hdr) < 27 or hdr[:4] != b'OggS':
+            break
+        nseg = hdr[26]
+        segs = f.read(nseg)
+        if len(segs) < nseg:
+            break
+        need = sum(segs)
+        body = f.read(need)
+        if len(body) < need:
+            break
+        total += need
+        pos = 0
+        for seg in segs:
+            cur += body[pos:pos + seg]
+            pos += seg
+            if seg < 255:                        # 最后一段不足 255 字节表示包结束
+                packets.append(bytes(cur))
+                cur = bytearray()
+                if len(packets) >= max_packets:
+                    return packets
+        if total > max_bytes:
+            break
+    return packets
+
+
+def _read_ogg(f):
+    pk = _ogg_packets(f)
+    if len(pk) < 2:
+        return {}
+    if pk[0][:7] == b'\x01vorbis' and pk[1][:7] == b'\x03vorbis':
+        return _parse_vorbis(pk[1][7:])          # Vorbis 注释块与 FLAC 同一布局
+    if pk[0][:8] == b'OpusHead' and pk[1][:8] == b'OpusTags':
+        return _parse_vorbis(pk[1][8:])          # OpusTags 同为小端长度 + 条数
+    return {}
+
+
+# ============================================================
+# WAV：RIFF 容器里的 LIST/INFO 与 id3 块
+# ============================================================
+
+_WAV_INFO_KEYS = {
+    b'INAM': 'title', b'IART': 'artist', b'IPRD': 'album',
+    b'ICRD': 'year', b'IGNR': 'genre', b'ITRK': 'track',
+}
+
+
+def _wav_text(raw):
+    raw = raw.rstrip(b'\x00')
+    for enc in ('utf-8', 'gbk', 'latin-1'):
+        try:
+            return raw.decode(enc).strip()
+        except UnicodeDecodeError:
+            continue
+    return ''
+
+
+def _read_wav(f):
+    head = f.read(12)
+    if len(head) < 12 or head[:4] != b'RIFF' or head[8:12] != b'WAVE':
+        return {}
+    out = {}
+    for _ in range(64):
+        ch = f.read(8)
+        if len(ch) < 8:
+            break
+        tag = ch[:4]
+        size = struct.unpack('<I', ch[4:8])[0]
+        pad = size & 1
+        if tag == b'LIST':
+            if size <= 0 or size > 4 * 1024 * 1024:
+                break
+            data = f.read(size)
+            if data[:4] == b'INFO':
+                pos = 4
+                while pos + 8 <= len(data):
+                    sid = data[pos:pos + 4]
+                    ln = struct.unpack('<I', data[pos + 4:pos + 8])[0]
+                    pos += 8
+                    if pos + ln > len(data):
+                        break
+                    key = _WAV_INFO_KEYS.get(sid)
+                    if key and key not in out:
+                        val = _wav_text(data[pos:pos + ln])
+                        if val:
+                            out[key] = val
+                    pos += ln + (ln & 1)
+        elif tag in (b'id3 ', b'ID3 '):
+            if size <= 0 or size > 4 * 1024 * 1024:
+                break
+            data = f.read(size)
+            out.update(_read_id3v2(io.BytesIO(data)))   # ID3 块比 LIST/INFO 更全，优先采用
+        else:
+            if size > 64 * 1024 * 1024:          # 音频数据 / 未知巨块：只跳过，继续找后面的元数据
+                break
+            f.seek(size, 1)
+        if pad:
+            f.seek(1, 1)
+    return out
+
+
 def _read_by_head(f, head):
     if head[:4] == b'fLaC':
         return _read_flac(f)
+    if head[:4] == b'OggS':
+        return _read_ogg(f)
+    if head[:4] == b'RIFF' and head[8:12] == b'WAVE':
+        return _read_wav(f)
     if head[:3] == b'ID3':
         return _read_id3v2(f)
     if head[4:8] in (b'ftyp', b'moov', b'mdat', b'free', b'wide', b'skip') and head[0] == 0:

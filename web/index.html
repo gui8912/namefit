@@ -102,6 +102,9 @@ main{flex:1;display:flex;min-height:0}
 .tarw{color:var(--dim)}
 .tnew{color:#8ee9bf;word-break:break-all}
 .taghist{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dashed #232833;font-size:12px;color:var(--muted)}
+.progwrap{margin:0 0 8px}
+.progbar{height:6px;background:#1b2029;border-radius:4px;overflow:hidden;margin-bottom:4px}
+.progfill{height:100%;width:0;background:var(--accent);transition:width .2s}
 .hspacer{flex:1}
 
 .mediabar input:not([type=checkbox]){
@@ -779,6 +782,10 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="hintline" id="tagPick"></span>
         <div class="spacer" style="flex:1"></div>
         <button class="btn sm primary" id="btnTagApply" onclick="applyTags()" disabled>执行修正</button>
+      </div>
+      <div class="progwrap" id="tagProg" style="display:none">
+        <div class="progbar"><div class="progfill" id="tagProgFill"></div></div>
+        <div class="hintline" id="tagProgText"></div>
       </div>
       <div id="tagList" style="max-height:42vh;overflow:auto;border:1px solid var(--line);border-radius:6px"></div>
       <div style="margin-top:12px">
@@ -3533,34 +3540,116 @@ function tagCheckAll(on){
   updateTagPick();
 }
 
+let TAG_POLL = null;
+let TAG_JOB = null;
+
+function stopTagPoll(){
+  if(TAG_POLL){ clearInterval(TAG_POLL); TAG_POLL = null; }
+  TAG_JOB = null;
+}
+
+function showTagProg(p){
+  const box = $('tagProg');
+  if(!box) return;
+  box.style.display = '';
+  if(!p) return;
+  let pct = 0, text = '';
+  const nm = p.current ? ' · ' + p.current : '';
+  if(p.phase === 'preparing'){
+    const done = p.checked || 0, all = p.check_total || p.total || 0;
+    pct = all ? Math.round(done / all * 100) : 0;
+    text = `正在检查条目 ${done} / ${all}${nm}`;
+  }else if(p.kind === 'rollback'){
+    const done = p.processed || 0, all = p.total || 0;
+    pct = all ? Math.round(done / all * 100) : (p.status === 'running' ? 0 : 100);
+    text = `正在回滚 ${done} / ${all}（已还原 ${p.restored || 0}，跳过 ${p.skipped_count || 0}，失败 ${p.failed_count || 0}）${nm}`;
+  }else{
+    const done = p.processed || 0, all = p.total || 0;
+    pct = all ? Math.round(done / all * 100) : (p.status === 'running' ? 0 : 100);
+    text = `正在写入 ${done} / ${all}（已改 ${p.done || 0}，失败 ${p.failed_count || 0}）${nm}`;
+  }
+  if(p.phase === 'done') pct = 100;
+  $('tagProgFill').style.width = Math.max(0, Math.min(100, pct)) + '%';
+  $('tagProgText').textContent = text;
+}
+
+function hideTagProgSoon(ms){
+  setTimeout(() => { const b = $('tagProg'); if(b && !TAG_POLL) b.style.display = 'none'; }, ms || 0);
+}
+
+function pollTagJob(jid, kind, onDone){
+  stopTagPoll();
+  TAG_JOB = {jid: jid, kind: kind};
+  const tick = async () => {
+    let p;
+    try{ p = await api('/api/tags/progress', {jid: jid}); }
+    catch(e){ return; }
+    if(!p || !p.ok){
+      stopTagPoll(); hideTagProgSoon(0);
+      toast((p && p.error) || '读取进度失败', 'err');
+      if(kind === 'apply') updateTagPick(); else loadTagHist();
+      return;
+    }
+    showTagProg(p);
+    if(p.status === 'running') return;
+    stopTagPoll();
+    if(p.status === 'interrupted'){
+      const n = p.processed || p.done || 0;
+      toast(`任务被中断（已处理 ${n} 项）；重新扫描可继续处理剩余项，已完成部分可在记录里回滚`, 'err');
+      hideTagProgSoon(2500);
+      if(kind === 'apply') scanTags(); else loadTagHist();
+      return;
+    }
+    onDone(p.result || {});
+  };
+  TAG_POLL = setInterval(tick, 500);
+  tick();
+}
+
+function finishTagApply(r){
+  let msg = `已修正 ${r.done || 0} 个文件的标签`;
+  if(r.skipped && r.skipped.length) msg += `，跳过 ${r.skipped.length}`;
+  if(r.failed && r.failed.length) msg += `，失败 ${r.failed.length}`;
+  if(r.error) msg += '；' + r.error;
+  toast(msg, r.ok ? 'ok' : 'err');
+  if(r.done){
+    // 成功的从清单移除；失败/跳过的保留并要求人工确认（不默认再勾）
+    const keep = new Set([...(r.failed || []), ...(r.skipped || [])].map(x => x.path));
+    TAGFIX.items = TAGFIX.items.filter(x => !x.picked || keep.has(x.path));
+    TAGFIX.items.forEach(x => { x.picked = false; });
+    if(TAGFIX.stat) TAGFIX.stat.changed = TAGFIX.items.length;
+    renderTagFix();
+  }else{
+    updateTagPick();
+    loadTagHist();
+  }
+  hideTagProgSoon(2500);
+}
+
 async function applyTags(){
   const picks = TAGFIX.items.filter(x => x.picked);
   if(!picks.length) return toast('没有勾选任何条目', 'err');
   if(!confirm(`确认修改 ${picks.length} 个音频文件的标签（繁体 → 简体）？\n只改标签文字、不动音频；执行后可在「最近修正记录」整批回滚。`)) return;
   $('btnTagApply').disabled = true;
-  $('tagPick').textContent = '正在写入标签…';
+  $('tagPick').textContent = '';
+  showTagProg({phase: 'preparing', check_total: picks.length, checked: 0});
   try{
     const r = await api('/api/tags/apply', {root: TAGFIX.root, items: picks.map(x => ({path: x.path}))});
-    let msg = `已修正 ${r.done || 0} 个文件的标签`;
-    if(r.skipped && r.skipped.length) msg += `，跳过 ${r.skipped.length}`;
-    if(r.failed && r.failed.length) msg += `，失败 ${r.failed.length}`;
-    if(r.error) msg += '；' + r.error;
-    toast(msg, r.ok ? 'ok' : 'err');
-    if(r.done){
-      // 成功的从清单移除；失败/跳过的保留并要求人工确认（不默认再勾）
-      const keep = new Set([...(r.failed || []), ...(r.skipped || [])].map(x => x.path));
-      TAGFIX.items = TAGFIX.items.filter(x => !x.picked || keep.has(x.path));
-      TAGFIX.items.forEach(x => { x.picked = false; });
-      if(TAGFIX.stat) TAGFIX.stat.changed = TAGFIX.items.length;
-      renderTagFix();
-    }else{
-      updateTagPick();
-      loadTagHist();
-    }
+    if(!r.ok){ hideTagProgSoon(0); toast(r.error || '启动失败', 'err'); updateTagPick(); return; }
+    if(!r.started){ finishTagApply(r); return; }     // 兼容旧后端同步返回
+    pollTagJob(r.journal_id, 'apply', res => finishTagApply(res));
   }catch(e){
+    hideTagProgSoon(0);
     toast('标签修正失败：' + e.message, 'err');
     updateTagPick();
   }
+}
+
+function finishTagRollback(r){
+  if(!r.ok) toast(r.error || '回滚失败', 'err');
+  else toast(`已回滚 ${r.restored || 0} 个文件的标签` + (r.skipped && r.skipped.length ? `，跳过 ${r.skipped.length}` : ''), 'ok');
+  hideTagProgSoon(1800);
+  scanTags();
 }
 
 async function loadTagHist(){
@@ -3572,11 +3661,14 @@ async function loadTagHist(){
       box.innerHTML = '<div class="hintline">还没有标签修正记录。</div>';
       return;
     }
-    box.innerHTML = items.map(j =>
-      '<div class="taghist"><span>' + esc(j.created_str || '') + ' · 修正 ' + (j.done || 0) + '/' + (j.total || 0) + ' 个'
-      + (j.rolled_back ? ' · 已回滚' : '') + '</span><span class="hspacer"></span>'
-      + (j.rolled_back ? '' : '<button class="btn sm ghost" data-tagrb="' + esc(j.id) + '">回滚</button>')
-      + '</div>').join('');
+    box.innerHTML = items.map(j => {
+      const st = j.running ? ' · 进行中/中断' : '';
+      const canRb = !j.rolled_back && (j.done || 0) > 0 && !j.running;
+      return '<div class="taghist"><span>' + esc(j.created_str || '') + ' · 修正 ' + (j.done || 0) + '/' + (j.total || 0) + ' 个'
+      + st + (j.rolled_back ? ' · 已回滚' : '') + '</span><span class="hspacer"></span>'
+      + (canRb ? '<button class="btn sm ghost" data-tagrb="' + esc(j.id) + '">回滚</button>' : '')
+      + '</div>';
+    }).join('');
     box.querySelectorAll('[data-tagrb]').forEach(b => {
       b.addEventListener('click', () => rollbackTags(b.dataset.tagrb));
     });
@@ -3587,12 +3679,14 @@ async function loadTagHist(){
 
 async function rollbackTags(jid){
   if(!confirm('确认把这批标签恢复成修正前的原文？\n（只回滚标签文字，文件其它内容不受影响）')) return;
+  showTagProg({kind: 'rollback', phase: 'rolling_back', total: 0, processed: 0});
   try{
     const r = await api('/api/tags/rollback', {id: jid});
-    if(!r.ok) return toast(r.error || '回滚失败', 'err');
-    toast(`已回滚 ${r.restored || 0} 个文件的标签` + (r.skipped && r.skipped.length ? `，跳过 ${r.skipped.length}` : ''), 'ok');
-    scanTags();
+    if(!r.ok){ hideTagProgSoon(0); return toast(r.error || '回滚失败', 'err'); }
+    if(!r.started){ finishTagRollback(r); return; }  // 兼容旧后端同步返回
+    pollTagJob(jid, 'rollback', res => finishTagRollback(res));
   }catch(e){
+    hideTagProgSoon(0);
     toast('回滚失败：' + e.message, 'err');
   }
 }

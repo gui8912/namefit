@@ -768,10 +768,18 @@ class Api:
         if outside:
             return {'ok': False, 'error': '有条目不在当前目录内，已拒绝'}
         try:
-            return tagfix.apply_batch(root, items, note='')
+            # modified: 异步启动，立即返回 journal_id；前端轮询 /api/tags/progress 看实时进度
+            return tagfix.start_batch(root, items, note='')
         except Exception as e:
             traceback.print_exc()
             return {'ok': False, 'error': '标签修正失败：%s: %s' % (type(e).__name__, e)}
+
+    @staticmethod
+    def tags_progress(payload):
+        jid = payload.get('jid') or payload.get('id') or ''
+        if not isinstance(jid, str):
+            return {'ok': False, 'error': '任务 id 无效'}
+        return tagfix.get_progress(jid)
 
     @staticmethod
     def tags_rollback(payload):
@@ -779,7 +787,7 @@ class Api:
         if not isinstance(jid, str):
             return {'ok': False, 'error': '记录 id 无效'}
         try:
-            return tagfix.rollback(jid)
+            return tagfix.start_rollback(jid)
         except ValueError as e:
             return {'ok': False, 'error': str(e)}
 
@@ -1172,8 +1180,9 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/photos/scan': Api.photo_scan,   # modified: 照片标签页
                 '/api/music/scan': Api.music_scan,     # modified: 音乐标签页
                 '/api/tags/scan': Api.tags_scan,       # modified: 标签修正扫描
-                '/api/tags/apply': Api.tags_apply,     # modified: 标签修正执行
-                '/api/tags/rollback': Api.tags_rollback,  # modified: 标签修正回滚
+                '/api/tags/apply': Api.tags_apply,     # modified: 标签修正执行（异步）
+                '/api/tags/progress': Api.tags_progress,  # modified: 标签修正/回滚进度
+                '/api/tags/rollback': Api.tags_rollback,  # modified: 标签修正回滚（异步）
                 '/api/preview': Api.preview,
                 '/api/execute': Api.execute,
                 '/api/rollback': Api.rollback,

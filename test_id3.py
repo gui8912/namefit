@@ -41,6 +41,50 @@ def build_flac(entries):
     return b'fLaC' + header + data
 
 
+def _ogg_page(payload, header_type=0, seq=0):
+    segs = []
+    n = len(payload)
+    while n >= 255:
+        segs.append(255)
+        n -= 255
+    segs.append(n)
+    hdr = (b'OggS' + bytes([0, header_type]) + struct.pack('<qII', 0, 12345, seq)
+           + b'\x00\x00\x00\x00' + bytes([len(segs)]) + bytes(segs))
+    return hdr + payload
+
+
+def build_ogg(comments=(), opus=False):
+    vendor = b'namefit-test'
+    data = struct.pack('<I', len(vendor)) + vendor + struct.pack('<I', len(comments))
+    for k, v in comments:
+        item = k.encode('ascii') + b'=' + v.encode('utf-8')
+        data += struct.pack('<I', len(item)) + item
+    if opus:
+        p0, p1 = b'OpusHead' + b'\x00' * 11, b'OpusTags' + data
+    else:
+        p0, p1 = b'\x01vorbis' + b'\x00' * 23, b'\x03vorbis' + data
+    return _ogg_page(p0, 0x02, 0) + _ogg_page(p1, 0, 1)
+
+
+def _riff_chunk(tag, payload):
+    pad = b'\x00' if len(payload) & 1 else b''
+    return tag + struct.pack('<I', len(payload)) + payload + pad
+
+
+def build_wav(info=(), id3_data=b''):
+    body = b'WAVE'
+    if info:
+        info_payload = b'INFO'
+        for tag, text in info:
+            tag_b = tag.encode('ascii') if isinstance(tag, str) else tag
+            info_payload += _riff_chunk(tag_b, text.encode('utf-8') + b'\x00')
+        body += _riff_chunk(b'LIST', info_payload)
+    if id3_data:
+        body += _riff_chunk(b'id3 ', id3_data)
+    body += _riff_chunk(b'data', b'\x00' * 64)
+    return b'RIFF' + struct.pack('<I', len(body)) + body
+
+
 class Id3Test(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='namefit_id3_')
@@ -91,6 +135,31 @@ class Id3Test(unittest.TestCase):
         self.assertEqual(m.get('album'), '十一月的萧邦')
         self.assertEqual(m.get('track'), '1')
         self.assertEqual(m.get('year'), '2005-11-01')
+
+    def test_ogg_vorbis_and_opus(self):
+        ogg = build_ogg([('TITLE', '夜曲'), ('ARTIST', '周杰伦'),
+                         ('ALBUM', '十一月的萧邦'), ('TRACKNUMBER', '3')])
+        m = id3.read_meta(self._write(ogg, 'a.ogg'))
+        self.assertEqual((m.get('title'), m.get('artist'), m.get('album'), m.get('track')),
+                         ('夜曲', '周杰伦', '十一月的萧邦', '3'))
+        opus = build_ogg([('TITLE', '稻香'), ('ARTIST', '周杰伦')], opus=True)
+        m2 = id3.read_meta(self._write(opus, 'b.opus'))
+        self.assertEqual((m2.get('title'), m2.get('artist')), ('稻香', '周杰伦'))
+
+    def test_wav_list_info_and_id3_chunk(self):
+        wav = build_wav([(b'INAM', '旧标题'), (b'IART', '张三'), (b'IPRD', '专辑'),
+                         (b'ICRD', '2026'), (b'IGNR', '流行'), (b'ITRK', '4')])
+        m = id3.read_meta(self._write(wav, 'a.wav'))
+        self.assertEqual((m.get('title'), m.get('artist'), m.get('album'),
+                          m.get('year'), m.get('genre'), m.get('track')),
+                         ('旧标题', '张三', '专辑', '2026', '流行', '4'))
+        # 带 id3 块：ID3 比 LIST/INFO 更全，同名字段以 ID3 为准
+        raw = build_id3(3, [_frame_v23('TIT2', 'ID3标题'), _frame_v23('TPE1', '李四'),
+                            _frame_v23('TRCK', '2/10')])
+        wav2 = build_wav([(b'INAM', 'LIST标题'), (b'IPRD', 'LIST专辑')], raw)
+        m2 = id3.read_meta(self._write(wav2, 'b.wav'))
+        self.assertEqual((m2.get('title'), m2.get('artist'), m2.get('album'), m2.get('track')),
+                         ('ID3标题', '李四', 'LIST专辑', '2/10'))
 
     def test_garbage_and_missing(self):
         for data in (b'', b'ID3', b'ID3\x03\x00\x00\xff\xff\xff\xff', b'fLaC', b'random'):

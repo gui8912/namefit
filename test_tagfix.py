@@ -71,7 +71,7 @@ def _mp4_disk_item(num, total):
     return _mp4_box(b'disk', _mp4_box(b'data', data))
 
 
-def build_m4a(items, moov_first=True, with_stco=True):
+def build_m4a(items, moov_first=True, with_stco=True, tail=b''):
     ftyp = _mp4_box(b'ftyp', b'M4A \x00\x00\x00\x00M4A mp42isom')
     parts = []
     for it in items:
@@ -101,7 +101,8 @@ def build_m4a(items, moov_first=True, with_stco=True):
         assert len(moov) == moov_len
     else:
         moov = _mp4_box(b'moov', udta)
-    return (ftyp + moov + mdat) if moov_first else (ftyp + mdat + moov)
+    body = (ftyp + moov + mdat) if moov_first else (ftyp + mdat + moov)
+    return body + tail
 
 
 _ASF_HEADER = b'\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c'
@@ -264,6 +265,66 @@ class TagFixTest(unittest.TestCase):
         self.assertEqual(id3.read_meta(p)['title'], '旧歌')
         self.assertTrue(self.read(p).startswith(b'\x00\x00\x00'))
         self.assertIn(b'mdat', self.read(p)[:60], 'mdat 仍在前')
+
+    def test_m4a_trailing_garbage_preserved(self):
+        # 少数 M4A 在完整 mdat 后附了非标准尾部数据（真实样本约 86KB）：
+        # 顶层解析应容忍并在改写后原样保留，stco 偏移仍指向 mdat 载荷起点
+        import time
+        tail = b'\xae%6p@\n' + b'\xc1\xb1' * 8000
+        p = self.put('t.m4a', build_m4a([
+            (b'\xa9nam', '舊歌'), (b'\xa9ART', '張學友')], tail=tail))
+        res = tagfix.apply_batch(self.dir, [{'path': p}])
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(id3.read_meta(p)['title'], '旧歌')
+        self.assertEqual(id3.read_meta(p)['artist'], '张学友')
+        self.assertTrue(self.read(p).endswith(tail), '尾部数据要原样保留')
+        # 回滚后尾部仍在、标签恢复原文
+        self.assertTrue(tagfix.rollback(res['journal_id'])['ok'])
+        self.assertEqual(id3.read_meta(p)['title'], '舊歌')
+        self.assertTrue(self.read(p).endswith(tail))
+        # 再改一个明显更长的标题 → moov 变长，stco 必须平移且尾巴仍完整保留
+        tagfix.apply_values(p, {'title': '这是一个明显更长的标题名称用来撑大moov长度'})
+        data = self.read(p)
+        self.assertTrue(data.endswith(tail), '尾部数据要原样保留')
+        mdat_pos = data.find(b'mdat')
+        stco_pos = data.find(b'stco')
+        offset = struct.unpack('>I', data[stco_pos + 12:stco_pos + 16])[0]
+        self.assertEqual(offset, mdat_pos + 4, 'moov 变长后 stco 仍应指向 mdat 载荷起点')
+        self.assertEqual(data[offset:offset + 9], b'FAKEAUDIO')
+
+    def test_async_progress_and_rollback(self):
+        import time
+        p1 = self.put('a.mp3', build_mp3([_id3_frame('TIT2', '舊歌')]))
+        p2 = self.put('b.flac', build_flac([('TITLE', '舊曲'), ('ARTIST', '王菲')]))
+        r = tagfix.start_batch(self.dir, [{'path': p1}, {'path': p2}])
+        self.assertTrue(r['ok'] and r['started'])
+        jid = r['journal_id']
+        last = None
+        for _ in range(200):
+            last = tagfix.get_progress(jid)
+            if last.get('status') != 'running':
+                break
+            time.sleep(0.02)
+        self.assertEqual(last['status'], 'done', last)
+        self.assertEqual(last['result']['done'], 2)
+        self.assertEqual((last['processed'], last['total']), (2, 2))
+        self.assertEqual(id3.read_meta(p1)['title'], '旧歌')
+        rb = tagfix.start_rollback(jid)
+        self.assertTrue(rb['ok'] and rb['started'])
+        for _ in range(200):
+            last = tagfix.get_progress(jid)
+            if last.get('status') != 'running':
+                break
+            time.sleep(0.02)
+        self.assertEqual(last['status'], 'done', last)
+        self.assertEqual(last['result']['restored'], 2)
+        self.assertEqual(id3.read_meta(p1)['title'], '舊歌')
+        # 服务重启后内存进度丢失：从日志文件也能还原终态
+        tagfix._PROGRESS.clear()
+        tagfix._PROGRESS_ORDER.clear()
+        disk = tagfix.get_progress(jid)
+        self.assertEqual(disk['status'], 'done')
+        self.assertTrue(disk['result']['ok'])
 
     def test_wma_roundtrip(self):
         p = self.put('a.wma', build_wma(

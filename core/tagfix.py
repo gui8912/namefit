@@ -19,6 +19,7 @@ import os
 import struct
 import threading
 import time
+import traceback
 import uuid
 
 from . import id3, text_norm
@@ -454,11 +455,40 @@ def _shift_chunk_offsets(buf, start, end, delta):
     return bytes(out)
 
 
+def _top_atoms(data):
+    """顶层块解析：遇到残缺/非块尾部就停，返回 (完整块列表, 尾部起点)。
+
+    严格解析 `_b_atoms` 保持不动（moov 内部必须严密）；顶层放宽是为了兼容
+    少数 M4A 在完整 mdat 后面附了一段非标准尾部数据（实测某个 Beyond 合集 86KB）。
+    """
+    total = len(data)
+    res = []
+    pos = 0
+    while pos + 8 <= total:
+        size = struct.unpack('>I', data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        hdr = 8
+        if size == 1:
+            if pos + 16 > total:
+                break
+            size = struct.unpack('>Q', data[pos + 8:pos + 16])[0]
+            hdr = 16
+        elif size == 0:
+            size = total - pos
+        if size < hdr or pos + size > total:
+            break
+        res.append((typ, pos, hdr, size))
+        pos += size
+    return res, pos
+
+
 def _rewrite_mp4(data, values):
     if len(data) < 16:
         raise TagError('MP4 文件为空')
-    top = _b_atoms(data, 0, len(data))
+    top, tail_start = _top_atoms(data)
     types = [a[0] for a in top]
+    if tail_start < len(data) and b'mdat' not in types:
+        raise TagError('MP4 块长度异常')
     if b'moof' in types:
         raise TagError('分片 MP4（moof）暂不支持修改标签')
     if b'moov' not in types:
@@ -483,6 +513,8 @@ def _rewrite_mp4(data, values):
             out += new_moov
         else:
             out += data[off:off + s]
+    if tail_start < len(data):
+        out += data[tail_start:]               # 尾部非标准数据原样保留，不参与改写
     return bytes(out)
 
 
@@ -614,58 +646,155 @@ def plan_changes(path):
     return changes_for_meta(id3.read_meta(path))
 
 
-def apply_batch(root, items, note=''):
-    """items: [{'path': 绝对路径}]；逐文件重新计算转换并写回。"""
+# ============================================================
+# 进度（内存）+ 异步任务：HTTP 请求立即返回，前端轮询 /api/tags/progress
+# ============================================================
+
+_PROGRESS = {}
+_PROGRESS_ORDER = []
+_PROGRESS_LOCK = threading.Lock()
+
+
+def _set_state(st, **kw):
+    if st is None:
+        return
+    with _PROGRESS_LOCK:
+        st.update(kw)
+
+
+def _new_job(kind, jid=None, total=0, root=''):
+    if not jid:
+        jid = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+    st = {
+        'jid': jid, 'kind': kind, 'status': 'running', 'phase': 'preparing',
+        'total': total, 'check_total': total, 'checked': 0,
+        'processed': 0, 'done': 0, 'failed_count': 0, 'skipped_count': 0,
+        'restored': 0, 'current': '', 'error': '', 'root': root,
+        'started': time.time(), 'finished': 0, 'journal_id': jid, 'result': None,
+    }
+    with _PROGRESS_LOCK:
+        _PROGRESS[jid] = st
+        if jid in _PROGRESS_ORDER:
+            _PROGRESS_ORDER.remove(jid)
+        _PROGRESS_ORDER.append(jid)
+        while len(_PROGRESS_ORDER) > 30:
+            _PROGRESS.pop(_PROGRESS_ORDER.pop(0), None)
+    return st
+
+
+def get_progress(jid):
+    """返回任务进度副本；服务重启后内存里没有则从日志文件还原终态。"""
+    if not isinstance(jid, str) or not jid:
+        return {'ok': False, 'error': '缺少任务 id'}
+    with _PROGRESS_LOCK:
+        st = _PROGRESS.get(jid)
+        if st:
+            out = dict(st)
+            res = out.get('result')
+            out['result'] = dict(res) if isinstance(res, dict) else res
+            out['ok'] = True
+            return out
+    j = _load_journal(jid)
+    if not j:
+        return {'ok': False, 'error': '找不到该任务（可能已过期）'}
+    moves = j.get('moves') or []
+    status = j.get('status') or ''
+    done = int(j.get('done') or 0)
+    failed = j.get('failed') or []
+    if status == 'running' or j.get('rolling_back'):
+        status = 'interrupted'
+    res = {'ok': status == 'done' and not failed and done > 0, 'journal_id': jid,
+           'done': done, 'failed': failed, 'skipped': j.get('skipped') or [],
+           'total': j.get('total') or len(moves)}
+    if j.get('rolled_back'):
+        res['restored'] = int(j.get('restored') or 0)
+        res['rolled_back'] = True
+    return {'ok': True, 'jid': jid, 'kind': 'apply', 'status': status,
+            'phase': 'writing' if status == 'interrupted' else 'done',
+            'total': len(moves), 'check_total': len(moves), 'checked': len(moves),
+            'processed': len(moves), 'done': done, 'failed_count': len(failed),
+            'skipped_count': len(j.get('skipped') or []),
+            'restored': int(j.get('restored') or 0), 'current': '', 'error': '',
+            'finished': 0, 'result': res}
+
+
+def apply_batch(root, items, note='', state=None, jid=None):
+    """items: [{'path': 绝对路径}]；逐文件重新计算转换并写回。
+
+    state 传入时同步更新进度（异步任务用）；日志在写入过程中按秒落盘，
+    服务中途被杀也能在记录里看到并回滚已完成的部分。
+    """
     with _LOCK:
+        st = state
+        if st is None:
+            st = _new_job('apply', jid=jid, total=len(items or []),
+                          root=os.path.abspath(root) if root else '')
+        jid = st['jid']
         valid = []
         skipped = []
         seen = set()
-        for it in items or []:
+        raw_items = items or []
+        _set_state(st, phase='preparing', check_total=len(raw_items), checked=0, current='')
+        for idx, it in enumerate(raw_items):
             path = it.get('path') if isinstance(it, dict) else None
             if not isinstance(path, str) or not path.strip():
                 skipped.append({'path': '（无效条目）', 'reason': '缺少文件路径'})
+                _set_state(st, checked=idx + 1)
                 continue
             path = os.path.abspath(path)
             k = os.path.normcase(path)
             if k in seen:
                 skipped.append({'path': path, 'reason': '同一文件重复提交'})
+                _set_state(st, checked=idx + 1)
                 continue
             seen.add(k)
             if not os.path.isfile(path):
                 skipped.append({'path': path, 'reason': '文件不存在'})
+                _set_state(st, checked=idx + 1)
                 continue
             if not format_of(path):
                 skipped.append({'path': path, 'reason': '不支持修改该格式的标签'})
+                _set_state(st, checked=idx + 1)
                 continue
             ch = changes_for_meta(id3.read_meta(path))
             if not ch:
                 skipped.append({'path': path, 'reason': '标签已无需修正'})
+                _set_state(st, checked=idx + 1)
                 continue
             valid.append((path, ch))
+            _set_state(st, checked=idx + 1, current=os.path.basename(path))
         if not valid:
-            return {'ok': False, 'done': 0, 'failed': [], 'skipped': skipped,
-                    'error': '没有需要修正的文件'}
+            res = {'ok': False, 'done': 0, 'failed': [], 'skipped': skipped,
+                   'error': '没有需要修正的文件'}
+            _set_state(st, status='failed', phase='done', finished=time.time(),
+                       done=0, failed_count=0, skipped_count=len(skipped),
+                       result=res, error=res['error'])
+            return res
 
-        jid = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
         journal = {
             'id': jid, 'root': os.path.abspath(root) if root else '',
             'created': time.time(),
             'created_str': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'note': note, 'moves': [], 'skipped': skipped, 'rolled_back': False,
+            'note': note, 'status': 'running', 'total': len(valid),
+            'moves': [], 'skipped': skipped, 'failed': [], 'done': 0,
+            'rolled_back': False,
         }
         _write_journal(journal)
+        _set_state(st, phase='writing', total=len(valid), processed=0, done=0,
+                   failed_count=0, skipped_count=len(skipped), current='')
 
         moves = []
         failed = []
         done = 0
-        for path, ch in valid:
+        last_flush = time.time()
+        for idx, (path, ch) in enumerate(valid):
             old = {k: v[0] for k, v in ch.items()}
             new = {k: v[1] for k, v in ch.items()}
             rec = {'path': path, 'old': old, 'new': new, 'ok': False,
                    'rolled_back': False}
             try:
-                st = os.stat(path)
-                rec['size'] = st.st_size
+                stt = os.stat(path)
+                rec['size'] = stt.st_size
                 wrote = apply_values(path, new)
                 rec['ok'] = bool(wrote)
                 if wrote:
@@ -676,6 +805,14 @@ def apply_batch(root, items, note=''):
                 rec['reason'] = '%s: %s' % (type(e).__name__, e)
                 failed.append({'path': path, 'reason': rec['reason']})
             moves.append(rec)
+            _set_state(st, processed=idx + 1, done=done, failed_count=len(failed),
+                       current=os.path.basename(path))
+            if time.time() - last_flush >= 1.0:
+                journal['moves'] = list(moves)
+                journal['done'] = done
+                journal['failed'] = list(failed)
+                _write_journal(journal)
+                last_flush = time.time()
         journal['moves'] = moves
         journal['done'] = done
         journal['failed'] = failed
@@ -686,10 +823,35 @@ def apply_batch(root, items, note=''):
                'failed': failed, 'skipped': skipped, 'total': len(valid)}
         if not res['ok'] and not failed and done == 0:
             res['error'] = '没有任何文件被修改'
+        _set_state(st, status=journal['status'], phase='done', finished=time.time(),
+                   done=done, failed_count=len(failed), processed=len(valid),
+                   skipped_count=len(skipped), current='', result=res,
+                   error=res.get('error', ''))
         return res
 
 
-def rollback(jid):
+def start_batch(root, items, note=''):
+    """异步启动一批标签修正；立即返回 journal_id，前端轮询 get_progress。"""
+    st = _new_job('apply', total=len(items or []),
+                  root=os.path.abspath(root) if root else '')
+    t = threading.Thread(target=_run_batch, args=(root, items, note, st), daemon=True)
+    t.start()
+    return {'ok': True, 'started': True, 'journal_id': st['jid'],
+            'total': len(items or []), 'jid': st['jid']}
+
+
+def _run_batch(root, items, note, st):
+    try:
+        apply_batch(root, items, note=note, state=st)
+    except Exception as e:                      # noqa: BLE001
+        traceback.print_exc()
+        msg = '标签修正失败：%s: %s' % (type(e).__name__, e)
+        _set_state(st, status='failed', phase='done', finished=time.time(), error=msg,
+                   result={'ok': False, 'done': 0, 'failed': [], 'skipped': [],
+                           'error': msg})
+
+
+def rollback(jid, state=None):
     """把该批已修正的标签写回原值；当前标签被别处改过则跳过该文件。"""
     with _LOCK:
         j = _load_journal(jid)
@@ -697,37 +859,83 @@ def rollback(jid):
             raise ValueError('标签修正记录不存在')
         if j.get('rolled_back'):
             raise ValueError('该批标签修正已经回滚过')
+        st = state
+        moves = [m for m in (j.get('moves') or [])
+                 if m.get('ok') and not m.get('rolled_back')]
+        _set_state(st, phase='rolling_back', total=len(moves), processed=0)
         restored = 0
         skipped = []
         failed = []
-        for m in j.get('moves') or []:
-            if not m.get('ok') or m.get('rolled_back'):
-                continue
+        processed = 0
+        last_flush = time.time()
+        for m in moves:
             path = m.get('path', '')
-            if not os.path.isfile(path):
-                skipped.append({'path': path, 'reason': '文件不存在'})
-                continue
+            _set_state(st, current=os.path.basename(path))
             try:
-                meta = id3.read_meta(path)
-                if all(str(meta.get(k, '') or '') == str(v) for k, v in (m.get('old') or {}).items()):
-                    m['rolled_back'] = True      # 已经是原值，直接结清
-                    restored += 1
-                    continue
-                if not all(str(meta.get(k, '') or '') == str(v) for k, v in (m.get('new') or {}).items()):
-                    skipped.append({'path': path, 'reason': '标签内容已被改动，未回滚'})
-                    continue
-                apply_values(path, m.get('old') or {})
-                m['rolled_back'] = True
-                restored += 1
+                if not os.path.isfile(path):
+                    skipped.append({'path': path, 'reason': '文件不存在'})
+                else:
+                    meta = id3.read_meta(path)
+                    if all(str(meta.get(k, '') or '') == str(v) for k, v in (m.get('old') or {}).items()):
+                        m['rolled_back'] = True      # 已经是原值，直接结清
+                        restored += 1
+                    elif not all(str(meta.get(k, '') or '') == str(v) for k, v in (m.get('new') or {}).items()):
+                        skipped.append({'path': path, 'reason': '标签内容已被改动，未回滚'})
+                    else:
+                        apply_values(path, m.get('old') or {})
+                        m['rolled_back'] = True
+                        restored += 1
             except Exception as e:      # noqa: BLE001
                 failed.append({'path': path, 'reason': '%s: %s' % (type(e).__name__, e)})
+            processed += 1
+            _set_state(st, processed=processed, restored=restored,
+                       skipped_count=len(skipped), failed_count=len(failed))
+            if time.time() - last_flush >= 1.0:
+                j['restored'] = restored
+                _write_journal(j)           # 已回滚的逐条标记落盘，中断后可续做
+                last_flush = time.time()
         j['rolled_back'] = (not failed and all(
             (not mm.get('ok')) or mm.get('rolled_back') for mm in j.get('moves') or []))
         j['restored'] = restored
         _write_journal(j)
-        return {'ok': not failed, 'restored': restored,
+        res = {'ok': not failed, 'restored': restored,
                 'skipped': skipped, 'failed': failed,
                 'rolled_back': bool(j['rolled_back'])}
+        _set_state(st, status=('done' if not failed else 'failed'), phase='done',
+                   finished=time.time(), restored=restored, processed=processed,
+                   skipped_count=len(skipped), failed_count=len(failed),
+                   current='', result=res,
+                   error=('' if not failed else '部分文件回滚失败'))
+        return res
+
+
+def start_rollback(jid):
+    """异步启动回滚；立即返回，前端轮询 get_progress(jid)。"""
+    with _PROGRESS_LOCK:
+        cur = _PROGRESS.get(jid)
+        if cur and cur.get('status') == 'running':
+            raise ValueError('该批仍在处理中，请等它完成后再回滚')
+    j = _load_journal(jid)
+    if not j:
+        raise ValueError('标签修正记录不存在')
+    if j.get('rolled_back'):
+        raise ValueError('该批标签修正已经回滚过')
+    total = sum(1 for m in j.get('moves') or [] if m.get('ok') and not m.get('rolled_back'))
+    st = _new_job('rollback', jid=jid, total=total, root=j.get('root', ''))
+    _set_state(st, phase='rolling_back', total=total, processed=0)
+    t = threading.Thread(target=_run_rollback, args=(jid, st), daemon=True)
+    t.start()
+    return {'ok': True, 'started': True, 'journal_id': jid, 'total': total, 'jid': jid}
+
+
+def _run_rollback(jid, st):
+    try:
+        rollback(jid, state=st)
+    except Exception as e:                      # noqa: BLE001
+        traceback.print_exc()
+        msg = '回滚失败：%s: %s' % (type(e).__name__, e)
+        _set_state(st, status='failed', phase='done', finished=time.time(), error=msg,
+                   result={'ok': False, 'error': msg})
 
 
 def list_journals(limit=20):
@@ -742,12 +950,15 @@ def list_journals(limit=20):
         try:
             with open(p, 'r', encoding='utf-8') as f:
                 j = json.load(f)
+            status = j.get('status', '')
             out.append({
                 'id': j.get('id', ''), 'created_str': j.get('created_str', ''),
                 'root': j.get('root', ''), 'done': j.get('done', 0),
-                'total': len(j.get('moves') or []),
-                'status': j.get('status', ''),
+                'total': j.get('total') or len(j.get('moves') or []),
+                'status': status,
+                'running': status == 'running',
                 'rolled_back': bool(j.get('rolled_back')),
+                'restored': j.get('restored', 0),
             })
         except Exception:
             continue
