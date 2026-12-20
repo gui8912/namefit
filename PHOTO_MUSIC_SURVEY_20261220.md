@@ -141,3 +141,18 @@
 - 吾爱破解：[WechatMediaRenamer 开源贴](https://www.52pojie.cn/thread-1671138-1-1.html) · [时间属性批量重命名文件工具](https://www.52pojie.cn/thread-2022988-1-26.html) · [MediaReNamer 媒体整理](https://www.52pojie.cn/thread-1073928-1-1.html) · [KW 歌曲名批量修改](https://www.52pojie.cn/thread-2085375-1-1.html) · [MP3 批量更名工具](https://www.52pojie.cn/thread-2064424-1-32.html) · [乱码音乐求助](https://www.52pojie.cn/forum.php?goto=nextoldset&mod=redirect&tid=2097809) · [QphotoRenamer](https://www.52pojie.org/thread-73184-1-29.html) · [Attribute Changer](https://www.52pojie.cn/thread-2128170-1-6.html)
 - GitHub：[WechatMediaRenamer](https://github.com/greatbody/WechatMediaRenamer) · [13numsToDatetime](https://github.com/zhouzander/13numsToDatetime) · [photo-time-fixer](https://github.com/liuhedev/photo-time-fixer) · [photo-renamer](https://github.com/bhavanaditya/photo-renamer) · [TidyMemo](https://github.com/agailloty/TidyMemo) · [SortPhotos](https://github.com/andrewning/sortphotos) · [MediaSane](https://github.com/neoslab/mediasane) · [ordnung](https://github.com/pkgazmierczak/ordnung) · [Musort](https://github.com/tdeerenberg/Musort) · [TagIt](https://github.com/tsiopoulostomas1-del/TagIt/) · [Codetta](https://github.com/gavndev/codetta/) · [musicrename](https://github.com/mfinelli/musicrename/)
 - 文档/博客：[Mp3tag Rename Files](https://hilfe.mp3tag.de/converters/rename-files) · [Mp3tag 自动编号](https://help.mp3tag.de/converters/auto-numbering/) · [MusicBrainz Picard](https://picard.musicbrainz.org/?l=zh_Hans) · [Lightroom 重命名](https://helpx.adobe.com/cn/lightroom-cc/using/rename-files.html) · [Photo Mechanic 变量](https://camerabits.freshdesk.com/support/solutions/articles/48001252567-introduction-to-variables-in-photo-mechanic) · [照片整理笔记](https://blog.hotine.wang/posts/电脑折腾/其他/照片整理笔记) · [Vow Photo Organizer](https://www.freeware1.com/Graphic-Apps/Gallery-and-Cataloging-Tools/XTO-Pty-Ltd/Vow-Photo-Organizer_95600.htm) · [BatchRenamer](https://apps.apple.com/cn/app/batchrenamer/id6826559237?platform=mac)
+
+---
+
+## 六、落地进展（2026-12-20 晚，1.6.0）
+
+上面 P1 的 1~4 项已经全部落地并推送（提交 902feb5 / 4069cae）：
+
+1. **随行文件联动**：照片页同名 `.mov`（实况）/ `.xmp` / `.aae` 挂到主图并一起改名（保留各自扩展名）。
+2. **EXIF 扩展**：TIFF、WebP（VP8X/VP8/VP8L + EXIF 块）、HEIC（iinf/iloc + ispe）已支持读取。
+3. **音乐「补全标签」**：修正标签弹窗新增「按文件名补全 / 清理尾巴」模式（`core/tagfill.py`），
+   可写回缺失的 标题/歌手 并清理 `[320K]`、`-886612-320` 之类尾巴，含进度条与整批回滚。
+4. **OGG / WAV**：已支持读取（Vorbis/Opus 注释头、WAV LIST/INFO 与 id3 块），只读不改写。
+
+另外顺手完成：标签修正进度条 + 异步任务 + 每秒增量落盘（中断可查/可回滚）、
+M4A 尾部非标准数据兼容（真实 12 个 Beyond 专辑文件已补修）。
