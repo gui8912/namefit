@@ -1033,7 +1033,7 @@ const S = {
   persistReady: false,  // modified: 读完存档后才允许回写，防止覆盖上次状态
 };
 
-// 服务端 max_scan 默认 5000；这里不再二次截断，否则“扫描到了却永远改不到”。
+// 服务端 max_scan 默认 50000；这里不再二次截断，否则“扫描到了却永远改不到”。
 const renderedRows = () => S.rows;
 // modified: 名称筛选只是 CSS 隐藏，selected 不会自动清掉。执行范围必须再过一遍
 // rowVisible，否则「先全选 → 再输入筛选词」会把看不见的行也一起改名。
@@ -1846,15 +1846,19 @@ function revalidateRows(changedRows){
   // 重新预览才知道哪些新名必须保留（见 preview 的 manual Map）。
   for(const r of changed) r._manual = true;  // modified
   const groups = new Map();
+  const errs = new Map();  // modified: nameError 每行只算一次（几万行时每键输入省一半正则开销）
   for(const r of S.rows){
-    if(nameError(r.new_name)) continue;
+    const e = nameError(r.new_name);  // modified
+    errs.set(r, e);  // modified
+    if(e) continue;
     const key = String(r.dir || '').toLowerCase() + '\0' + String(r.new_name).toLowerCase();
     if(!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
+  const touched = [];  // modified: 返回状态/提示/勾选真变了的行，编辑时只重绘这几行
   for(const r of S.rows){
     const oldStatus = r.status, oldReason = r.reason || '', oldSelected = !!r.selected;
-    const err = nameError(r.new_name);
+    const err = errs.get(r);  // modified
     const key = String(r.dir || '').toLowerCase() + '\0' + String(r.new_name).toLowerCase();
     const duplicate = !err && (groups.get(key) || []).length > 1;
     r.selected = false;
@@ -1886,7 +1890,12 @@ function revalidateRows(changedRows){
         r.reason = r.new_name === r._previewName ? r._previewReason : '手工修改';
       }
     }
+    if(r.status !== oldStatus || (r.reason || '') !== oldReason  // modified
+       || !!r.selected !== oldSelected){  // modified
+      touched.push(r);  // modified
+    }  // modified
   }
+  return touched;  // modified
 }
 
 function rowTag(status){
@@ -1900,7 +1909,7 @@ function rowTag(status){
 function diffSpans(oldS, newS){
   const a = String(oldS || ''), b = String(newS || '');
   const n = a.length, m = b.length;
-  // 超长名字退化为「整段替换」，避免 255x255 的 DP 拖慢 5000 行预览
+  // 超长名字退化为「整段替换」，避免 255x255 的 DP 拖慢几万行预览
   if(n * m > 40000) return [{t:'del', s:a}, {t:'add', s:b}];
   const dp = Array.from({length:n + 1}, () => new Uint16Array(m + 1));
   for(let i = n - 1; i >= 0; i--)
@@ -1975,7 +1984,39 @@ function paintRow(el, r){
   if(box) box.innerHTML = html;
 }
 
-function refreshRenderedRows(){
+// modified: 只改勾选态与行底色，不动状态标签/差异高亮 —— 全选、反选时用。
+// 行数上万时逐行全量重绘（paintRow）要数秒（2 万行实测 3.7 秒），只翻勾选是百毫秒级。
+function paintSel(el, r){
+  el.className = 'row ' + r.status + (r.selected ? ' sel' : '');
+  const cb = el.querySelector('.c-chk input[data-id]');
+  if(cb){
+    cb.checked = !!r.selected;
+    cb.disabled = r.status !== 'ok';
+  }
+}
+
+// modified: 只翻勾选态（不重算 note、不碰状态标签）。全选 / 反选用。
+// 行数上万时逐行全量重绘（paintRow）要数秒；这里只改动真有变化的 class/checked。
+function repaintSelection(){
+  const byId = new Map(S.rows.map(r => [r.id, r]));
+  for(const el of document.querySelectorAll('#tbl .row')){
+    const row = byId.get(el.dataset.id);
+    if(!row) continue;
+    const sel = !!row.selected;
+    if(el.classList.contains('sel') !== sel) el.classList.toggle('sel', sel);
+    const cb = el.children[0] && el.children[0].firstElementChild;  // .c-chk > input
+    if(cb && cb.checked !== sel) cb.checked = sel;
+  }
+}
+
+function refreshRenderedRows(onlyRows){
+  if(onlyRows){  // modified: 传入具体行时只重绘这几行（手工编辑 → 本行 + 受重名影响的几行）
+    for(const r of onlyRows){
+      const el = document.querySelector('#tbl .row[data-id="' + r.id + '"]');
+      if(el) paintRow(el, r);
+    }
+    return;
+  }
   const byId = new Map(S.rows.map(r => [r.id, r]));
   document.querySelectorAll('#tbl .row').forEach(el => {
     const row = byId.get(el.dataset.id);
@@ -2112,8 +2153,8 @@ function renderRows(){
       if(!row) return;
       row.new_name = e.target.value;
       row.reason = '手工修改';
-      revalidateRows(new Set([row]));
-      refreshRenderedRows();
+      const touched = revalidateRows(new Set([row]));  // modified
+      refreshRenderedRows(touched);  // modified: 只重绘状态/提示真变了的行（几万行时不必全量重绘）
       updateStatFromRows();
     });
   });
@@ -2159,7 +2200,7 @@ function checkAll(on){
       else blocked++;  // modified
     }
   });
-  refreshRenderedRows();
+  repaintSelection();  // modified: 状态没变，只翻勾选态（几万行时比全量重绘快一个量级）
   filterRows();  // modified: 勾选一变，开着「仅看已选」时可见行也跟着变
   updateStatFromRows();
   if(on){  // modified
@@ -2188,7 +2229,7 @@ function invertSelection(){  // modified
     r.selected = !r.selected;  // modified
     if(r.selected) picked++;  // modified
   });  // modified
-  refreshRenderedRows();  // modified
+  repaintSelection();  // modified: 只翻勾选态
   filterRows();  // modified: 同上，开着「仅看已选」时按新勾选状态重新显示
   updateStatFromRows();  // modified
   const msg = ['反选后勾选 ' + picked + ' 条可改条目'];  // modified

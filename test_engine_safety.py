@@ -422,6 +422,19 @@ class EngineSafetyTest(unittest.TestCase):
                          [('甲', True), ('乙', True), ('丙', True)],
                          '递归 + 包含文件夹 要列出每一层子文件夹')
 
+    def test_template_ctime_still_filled(self):  # modified
+        """预览优化：{ctime} 改成按需 stat（几万行时不再每行都取创建时间），取值仍要正确。"""
+        from core import rules  # modified
+        self.make('报告.docx', 'x')  # modified
+        items, _ = engine.scan(self.dir)  # modified
+        en = {k: False for k in rules.default_enabled()}  # modified
+        en['template'] = True  # modified
+        pa = rules.default_params()  # modified
+        pa['template'] = {'template': '{ctime}_报告'}  # modified
+        rows = engine.build_preview(items, enabled=en, params=pa, sort_by='name')  # modified
+        self.assertEqual(len(rows), 1)  # modified
+        self.assertRegex(rows[0]['new_name'], r'^\d{4}-\d{2}-\d{2}_报告\.docx$')  # modified
+
     def test_duplicate_source_is_skipped(self):
         src = self.make('A.txt', 'A')
         res = engine.execute(self.dir, [

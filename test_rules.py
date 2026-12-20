@@ -307,6 +307,12 @@ class CleanLibTest(unittest.TestCase):  # modified
     def test_all_words_stripped_falls_back(self):  # modified
         self.assertEqual(one('noise', '副本'), '副本')  # modified
 
+    def test_words_update_visible(self):  # modified
+        """词库缓存要在 save 后立刻生效：删掉一个词，下次匹配就不该再删它。"""
+        self.assertEqual(one('noise', '报告_最终版'), '报告')  # modified
+        rules.save_noise_words(['副本'])  # modified
+        self.assertEqual(one('noise', '报告_最终版'), '报告_最终版')  # modified
+
     def test_words_dedupe(self):  # modified
         got = rules.save_noise_words(['副本', '副本', 'Copy', 'copy', '  '])  # modified
         self.assertEqual(got, ['副本', 'Copy'])  # modified

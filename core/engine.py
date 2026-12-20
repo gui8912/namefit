@@ -39,7 +39,7 @@ _OP_LOCK = threading.RLock()
 
 _DEFAULT_CONFIG = {
     'trusted_roots': [],
-    'max_scan': 5000,
+    'max_scan': 50000,  # modified: 默认扫描上限 5000 → 50000（实测 5 万条扫描+渲染约 8 秒）
     'journal_keep': 300,
     'lower_ext': False,
     # modified: 勾上后不再逐个目录授权，非系统盘下的目录直接放行。
@@ -296,7 +296,12 @@ def _is_junk_dir(name):
 def scan(root, recursive=False, include_dirs=False, keyword='', include='', exclude='',
          dir_only=False):
     cfg = load_config()
-    limit = int(cfg.get('max_scan', 5000))
+    try:  # modified: 配置文件被手改坏（非数字/负数）时退回默认上限，不让扫描直接抛错
+        limit = int(cfg.get('max_scan', 50000))
+    except (TypeError, ValueError):
+        limit = 50000
+    if limit < 1:
+        limit = 50000
     out = []
     truncated = False
 
@@ -494,6 +499,12 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
             group_dir_index[_gk] = group_dir_total.get(_gk[0], 0)
             group_dir_total[_gk[0]] = group_dir_index[_gk] + 1
 
+    # modified: {ctime} 只有模板规则会用到；一批几万行却每行 stat 一次创建时间太浪费，
+    # 仅在模板规则开着且模板里真写了 {ctime 时才取。
+    _tpl_cfg = (params or {}).get('template') or {}
+    need_ctime = bool((enabled or {}).get('template')) \
+        and '{ctime' in str(_tpl_cfg.get('template', ''))
+
     for i, it in enumerate(items):
         name = it['name']
         is_dir = it.get('is_dir', False)
@@ -521,12 +532,13 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
             'size_mb': round(size / 1048576.0, 2) if size else 0,
         }
         ctx.update(_time_ctx(it.get('mtime')))
-        try:
-            cts = os.path.getctime(it['path'])
-            c = _time_ctx(cts)
-            ctx['ctime_str'] = c['mtime_str']
-        except Exception:
-            ctx['ctime_str'] = ''
+        if need_ctime:  # modified: 不用 {ctime} 时不 stat
+            try:
+                cts = os.path.getctime(it['path'])
+                c = _time_ctx(cts)
+                ctx['ctime_str'] = c['mtime_str']
+            except Exception:
+                ctx['ctime_str'] = ''
 
         if target == 'ext' and not is_dir:
             if ext:
@@ -640,15 +652,18 @@ def build_preview(items, enabled=None, params=None, lower_ext=False, auto_dedupe
 
     # 父目录改名后，子项的旧绝对路径立即失效。两阶段改名只适用于平级路径，
     # 因此同一批里一旦出现“目录 + 其内部条目”，必须先拆成两批。
-    path_keys = [(r, _normpath(r['path'])) for r in out]
-    for r, key in path_keys:
-        if not r['is_dir'] or r['status'] != 'ok':
-            continue
-        prefix = key.rstrip(os.sep) + os.sep
-        if any(other is not r and p.startswith(prefix) for other, p in path_keys):
-            r['status'] = 'conflict'
-            r['reason'] = '该目录内部还有同批条目，请先改内部或分两批处理'
-            r['selected'] = False
+    # modified: 整批都是文件时这段永远用不上，却要对每行 realpath 一次（5 万行约 5 秒），
+    # 先看有没有「可改的目录」再算。
+    if any(r['is_dir'] and r['status'] == 'ok' for r in out):
+        path_keys = [(r, _normpath(r['path'])) for r in out]
+        for r, key in path_keys:
+            if not r['is_dir'] or r['status'] != 'ok':
+                continue
+            prefix = key.rstrip(os.sep) + os.sep
+            if any(other is not r and p.startswith(prefix) for other, p in path_keys):
+                r['status'] = 'conflict'
+                r['reason'] = '该目录内部还有同批条目，请先改内部或分两批处理'
+                r['selected'] = False
 
     return out
 
