@@ -487,8 +487,11 @@ details.cfg .inner{padding:0 11px 11px}
     </nav>
     <div class="pathbox">
       <input id="path" placeholder="输入或粘贴目录路径，例如 D:\资料\2026年会议" spellcheck="false">
-      <button class="btn" onclick="pickFolder()">浏览…</button>
-      <button class="btn" onclick="scan()">扫描</button>
+      <button class="btn" onclick="pickPath()" title="选择目录；照片/音乐页选完会自动扫描">浏览…</button>
+      <button class="btn" onclick="scanOrMedia()" title="按当前标签页扫描（照片/音乐页直接显示结果）">扫描</button>
+      <label class="chk" id="mediaRecWrap" style="display:none" title="递归扫描所有子文件夹（默认开启）">
+        <input type="checkbox" id="mediaRecursive" checked onchange="onMediaRecChange()"> 含子文件夹
+      </label>
     </div>
   </header>
 
@@ -664,13 +667,7 @@ details.cfg .inner{padding:0 11px 11px}
   <!-- modified: 照片页 —— 按 EXIF 拍摄时间/机型改名，执行仍走两阶段改名与回滚 -->
   <section class="tabpane" id="panePhotos" hidden>
     <div class="mediawrap">
-      <div class="mediabar">
-        <input id="photoPath" placeholder="照片所在目录，例如 D:\照片\2026" spellcheck="false">
-        <button class="btn" onclick="pickMediaFolder('photoPath')">浏览…</button>
-        <button class="btn primary" onclick="scanPhotos()">扫描照片</button>
-        <label class="chk"><input type="checkbox" id="photoRecursive" checked> 含子目录</label>
-      </div>
-      <div class="mediabar">
+            <div class="mediabar">
         <span class="mlabel">命名模板</span>
         <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
         <label class="chk shift" title="相机时钟有偏差或时区差（如差 8 小时填 480）：正数往后加、负数往前减，单位分钟；只影响生成的新文件名，不改文件时间"><input id="photoShift" class="num" type="number" value="0" step="1" min="-10080" max="10080" oninput="onPhotoShift()" onchange="onPhotoShift(true)"> 时差(分)</label>
@@ -680,7 +677,7 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}（可写 {seq:3} 补零）</span>
       </div>
       <div class="medialist" id="photoList">
-        <div class="mediempty">选好目录后点「扫描照片」；时间优先取 EXIF，其次从文件名识别（mmexport / 微信图片 / Screenshot / IMG_ 等），最后回退到文件修改时间。同名的 .mov（实况照片）与 .xmp / .aae 侧车会随照片一起改名。</div>
+        <div class="mediempty">在顶部目录框填写/选择照片目录后会自动扫描；时间优先取 EXIF，其次从文件名识别（mmexport / 微信图片 / Screenshot / IMG_ 等），最后回退到文件修改时间。同名的 .mov（实况照片）与 .xmp / .aae 侧车会随照片一起改名。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="photoPick"></span>
@@ -693,13 +690,7 @@ details.cfg .inner{padding:0 11px 11px}
   <!-- modified: 音乐页 —— 按 ID3 标签改名 -->
   <section class="tabpane" id="paneMusic" hidden>
     <div class="mediawrap">
-      <div class="mediabar">
-        <input id="musicPath" placeholder="音乐所在目录，例如 D:\Music" spellcheck="false">
-        <button class="btn" onclick="pickMediaFolder('musicPath')">浏览…</button>
-        <button class="btn primary" onclick="scanMusic()">扫描音乐</button>
-        <label class="chk"><input type="checkbox" id="musicRecursive" checked> 含子目录</label>
-      </div>
-      <div class="mediabar">
+            <div class="mediabar">
         <span class="mlabel">命名模板</span>
         <input id="musicTpl" value="{track}_{artist}_{title}" spellcheck="false" style="width:280px">
         <button class="btn" onclick="buildMusicRows()">生成预览</button>
@@ -710,7 +701,7 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {disc} {genre} {name} {seq}（可写 {track:2} 补零）</span>
       </div>
       <div class="medialist" id="musicList">
-        <div class="mediempty">支持 MP3 / FLAC / M4A / WMA / OGG / WAV 标签读取（后两者仅读取）；读不到标签的会标「无标签」，可用原文件名兜底。</div>
+        <div class="mediempty">在顶部目录框填写/选择音乐目录后会自动扫描。支持 MP3 / FLAC / M4A / WMA / OGG / WAV 标签读取（后两者仅读取）；读不到标签的会标「无标签」，可用原文件名兜底。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="musicPick"></span>
@@ -1317,6 +1308,7 @@ function rememberTextInput(inp){  // modified
 }  // modified
 
 async function boot(){
+  loadTabPrefs();   // modified: 恢复三页各自的目录与照片/音乐的递归偏好（默认开启）
   try{
     S.state = await api('/api/state');
   }catch(e){
@@ -3465,8 +3457,8 @@ function openTagFix(){ openTagModal('fix'); }
 function openFillFix(){ openTagModal('fill'); }
 
 function openTagModal(mode){
-  const root = $('musicPath').value.trim();
-  if(!root) return toast('请先在上面填写音乐目录，再点「' + (mode === 'fill' ? '补全标签' : '修正标签') + '」', 'err');
+  const root = $('path').value.trim();
+  if(!root) return toast('请先在上方填写音乐目录，再点「' + (mode === 'fill' ? '补全标签' : '修正标签') + '」', 'err');
   TAGFIX.root = root;
   TAGFIX.mode = mode;
   TAGFIX.items = [];
@@ -3498,7 +3490,7 @@ async function scanTags(){
   box.innerHTML = '<div style="padding:16px;color:var(--muted)">' + (fillMode ? '正在分析文件名…' : '正在扫描标签…') + '</div>';
   $('btnTagApply').disabled = true;
   try{
-    const r = await api(fillMode ? '/api/tags/suggest' : '/api/tags/scan', {root: TAGFIX.root, recursive: !!$('musicRecursive').checked});
+    const r = await api(fillMode ? '/api/tags/suggest' : '/api/tags/scan', {root: TAGFIX.root, recursive: $('mediaRecursive') ? !!$('mediaRecursive').checked : true});
     if(!r.ok){
       TAGFIX.items = []; TAGFIX.stat = null;
       box.innerHTML = '<div style="padding:16px;color:#ffb3b3">' + esc(r.error || '扫描失败') + '</div>';
@@ -3733,12 +3725,55 @@ async function rollbackTags(jid){
 // modified: 三个标签页共用同一套改名内核（两阶段改名、指纹校验、journal 回滚），
 // 照片/音乐只替换「怎么扫」和「怎么命名」，不另起一套写盘逻辑。
 const MEDIA = {
-  photo: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false},
-  music: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false},
+  photo: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false,
+          recursive: true, lastInput: '', lastRoot: '', _scanning: false},
+  music: {items: [], rows: [], sid: '', root: '', onlySel: false, onlyConflict: false,
+          recursive: true, lastInput: '', lastRoot: '', _scanning: false},
 };
 const TAB_KEY = 'rename-active-tab';
+// modified: 三个标签页共用顶栏目录框；按页记住各自填过的路径（刷新也保留）
+const TAB_PATHS_KEY = 'rename-tab-paths-v1';
+const MEDIA_REC_KEY = 'rename-media-rec-v1';
+const TAB_PATHS = {files: '', photos: '', music: ''};
+const MEDIA_REC = {photo: true, music: true};
+const TAB_PLACEHOLDERS = {
+  files: '输入或粘贴目录路径，例如 D:\\资料\\2026年会议',
+  photos: '照片所在目录，例如 D:\\照片\\2026',
+  music: '音乐所在目录，例如 D:\\Music',
+};
+
+function loadTabPrefs(){
+  try{
+    const o = JSON.parse(localStorage.getItem(TAB_PATHS_KEY) || '{}');
+    ['files', 'photos', 'music'].forEach(k => { if(typeof o[k] === 'string') TAB_PATHS[k] = o[k]; });
+  }catch(e){}
+  try{
+    const r = JSON.parse(localStorage.getItem(MEDIA_REC_KEY) || '{}');
+    if(typeof r.photo === 'boolean') MEDIA_REC.photo = r.photo;
+    if(typeof r.music === 'boolean') MEDIA_REC.music = r.music;
+  }catch(e){}
+  MEDIA.photo.recursive = MEDIA_REC.photo;
+  MEDIA.music.recursive = MEDIA_REC.music;
+}
+
+function saveTabPaths(){
+  try{ localStorage.setItem(TAB_PATHS_KEY, JSON.stringify(TAB_PATHS)); }catch(e){}
+}
+
+function saveMediaRec(){
+  try{ localStorage.setItem(MEDIA_REC_KEY, JSON.stringify(MEDIA_REC)); }catch(e){}
+}
+
+function activeTab(){
+  const el = document.querySelector('.tab.on');
+  return (el && el.dataset.tab) || 'files';
+}
 
 function switchTab(name){
+  const prev = activeTab();
+  const p = $('path');
+  // 离开前一页时记住它填的路径（照片/音乐页与文件页各记各的）
+  if(p && prev) TAB_PATHS[prev] = p.value;
   document.querySelectorAll('.tab').forEach(b => {
     b.classList.toggle('on', b.dataset.tab === name);
   });
@@ -3747,7 +3782,23 @@ function switchTab(name){
     const el = $(map[k]);
     if(el) el.hidden = (k !== name);
   });
+  S.tab = name;
+  if(p){
+    p.value = TAB_PATHS[name] || '';
+    p.placeholder = TAB_PLACEHOLDERS[name] || TAB_PLACEHOLDERS.files;
+  }
+  const recWrap = $('mediaRecWrap');
+  if(recWrap) recWrap.style.display = (name === 'files') ? 'none' : '';
+  const rec = $('mediaRecursive');
+  const kind = name === 'photos' ? 'photo' : (name === 'music' ? 'music' : '');
+  if(rec && kind) rec.checked = !!MEDIA[kind].recursive;
+  saveTabPaths();
   try{ localStorage.setItem(TAB_KEY, name); }catch(e){}
+  // 媒体页：切回来时若目录已填且列表为空/目录变了，自动扫描（不必再点按钮）
+  if(kind && p){
+    const root = p.value.trim();
+    if(root && (!MEDIA[kind].rows.length || MEDIA[kind].lastInput !== root)) scanMedia(kind);
+  }
 }
 
 function pad2(n){ return String(n).padStart(2, '0'); }
@@ -3758,17 +3809,42 @@ function extOf(name){
   return m ? m[0] : '';
 }
 
-async function pickMediaFolder(inputId){
+// modified: 顶栏「浏览…」按当前标签页分流：文件页走原 pickFolder，照片/音乐页选完立即扫描
+function pickPath(){
+  const tab = activeTab();
+  if(tab === 'files') return pickFolder();
+  const kind = tab === 'photos' ? 'photo' : 'music';
   toast('请在弹出的窗口里选择目录…');
-  try{
-    const r = await api('/api/pick-folder', {auth_only: false});
+  return api('/api/pick-folder', {auth_only: false}).then(async r => {
     if(!r.ok){ toast(r.error || '未选择', 'err'); return; }
-    if(r.trusted_roots && S.state){
-      S.state.trusted_roots = r.trusted_roots;
-      renderAuth();
+    if(r.trusted_roots && S.state){ S.state.trusted_roots = r.trusted_roots; renderAuth(); }
+    if(r.path){
+      $('path').value = r.path;
+      TAB_PATHS[tab] = r.path;
+      saveTabPaths();
+      await scanMedia(kind);       // 选完目录立即扫描并显示结果
     }
-    if(r.path) $(inputId).value = r.path;
-  }catch(e){ toast('选择失败：' + e.message, 'err'); }
+  }).catch(e => toast('选择失败：' + e.message, 'err'));
+}
+
+// modified: 顶栏「扫描」按当前标签页分流
+function scanOrMedia(){
+  const tab = activeTab();
+  if(tab === 'photos') return scanPhotos();
+  if(tab === 'music') return scanMusic();
+  return scan();
+}
+
+// modified: 顶栏「含子文件夹」开关，媒体页默认开启；切换后如果当前有目录就自动重扫
+function onMediaRecChange(){
+  const tab = activeTab();
+  if(tab !== 'photos' && tab !== 'music') return;
+  const kind = tab === 'photos' ? 'photo' : 'music';
+  const on = !!$('mediaRecursive').checked;
+  MEDIA[kind].recursive = on;
+  MEDIA_REC[kind] = on;
+  saveMediaRec();
+  if($('path').value.trim()) scanMedia(kind);
 }
 
 // modified: 照片页时差校正——相机时钟错了或时区差 8 小时时，整批把时间挪正。
@@ -3866,18 +3942,34 @@ async function scanMusic(){ await scanMedia('music'); }
 
 async function scanMedia(kind){
   const isPhoto = kind === 'photo';
-  const root = $(isPhoto ? 'photoPath' : 'musicPath').value.trim();
-  if(!root) return toast('请先填写目录', 'err');
-  const rec = $(isPhoto ? 'photoRecursive' : 'musicRecursive').checked;
+  const root = $('path').value.trim();
+  if(!root) return toast('请先在上方填写' + (isPhoto ? '照片' : '音乐') + '目录', 'err');
+  const st = MEDIA[kind];
+  if(st._scanning) return;
+  const rec = $('mediaRecursive') ? !!$('mediaRecursive').checked : !!st.recursive;
+  st.recursive = rec;
+  st._scanning = true;
   try{
     const r = await api(isPhoto ? '/api/photos/scan' : '/api/music/scan',
                         {root: root, recursive: rec});
-    if(!r.ok){ toast(r.error || '扫描失败', 'err'); return; }
-    const st = MEDIA[kind];
+    if(!r.ok){
+      if(r.need_auth && $('authPath')){
+        $('authPath').value = root;
+        showAuth();
+        toast('该目录未授权，已帮你填好路径，点「添加」即可', 'err');
+      }else{
+        toast(r.error || '扫描失败', 'err');
+      }
+      return;
+    }
     st.items = r.items || [];
     st.sid = r.sid;
     st.root = r.root;
+    st.lastInput = root;
+    st.lastRoot = r.root;
     st.health = isPhoto ? '' : healthText(r.missing || {});
+    TAB_PATHS[isPhoto ? 'photos' : 'music'] = root;
+    saveTabPaths();
     buildMediaRows(kind);
     const extra = isPhoto
       ? ('，其中 ' + (r.with_meta || 0) + ' 张有 EXIF 时间'
@@ -3886,6 +3978,7 @@ async function scanMedia(kind){
       : ('，其中 ' + (r.with_meta || 0) + ' 个读到标签' + (st.health ? '；' + st.health : ''));
     toast('扫描到 ' + (r.count || 0) + ' 个文件' + extra + (r.truncated ? '（已达上限截断）' : ''), 'ok');
   }catch(e){ toast('扫描失败：' + e.message, 'err'); }
+  finally{ st._scanning = false; }
 }
 
 function buildPhotoRows(){ buildMediaRows('photo'); }
@@ -4123,7 +4216,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     const t = localStorage.getItem(TAB_KEY);
     if(t && t !== 'files') switchTab(t);
   }catch(e){}
-  $('path').addEventListener('keydown', e => { if(e.key === 'Enter') scan(); });
+  $('path').addEventListener('keydown', e => { if(e.key === 'Enter') scanOrMedia(); });
+  $('path').addEventListener('input', () => { TAB_PATHS[activeTab()] = $('path').value; });
+  // modified: 粘贴/输入目录后离开输入框（change）即自动扫描媒体页
+  $('path').addEventListener('change', () => {
+    const tab = activeTab();
+    TAB_PATHS[tab] = $('path').value;
+    saveTabPaths();
+    if(tab !== 'photos' && tab !== 'music') return;
+    const kind = tab === 'photos' ? 'photo' : 'music';
+    const root = $('path').value.trim();
+    const st = MEDIA[kind];
+    if(root && st.lastInput !== root) scanMedia(kind);
+  });
 
   // modified: R3 F2 编辑新名 —— 优先当前勾选行，其次鼠标停留行，再次第一行可改行。
   // 已经在输入框/文本域里时不拦截，避免抢走正常的 F2 行为。
