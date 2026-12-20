@@ -109,6 +109,8 @@ main{flex:1;display:flex;min-height:0}
   color:var(--fg);border-radius:5px;padding:5px 9px;font-size:12px;outline:none;
 }
 .mediabar input:focus{border-color:var(--accent)}
+.mediabar input.num{flex:0 0 62px;width:62px;min-width:62px;padding:4px 6px;text-align:right}
+.mediabar .chk.shift{gap:4px;white-space:nowrap}
 .mlabel{font-size:12px;color:var(--fg);font-weight:600;flex:0 0 auto}
 .medialist{flex:1;overflow:auto;min-height:0}
 .mediempty{padding:22px 14px;color:var(--dim);font-size:12px;line-height:1.8}
@@ -668,13 +670,14 @@ details.cfg .inner{padding:0 11px 11px}
       <div class="mediabar">
         <span class="mlabel">命名模板</span>
         <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
+        <label class="chk shift" title="相机时钟有偏差或时区差（如差 8 小时填 480）：正数往后加、负数往前减，单位分钟；只影响生成的新文件名，不改文件时间"><input id="photoShift" class="num" type="number" value="0" step="1" min="-10080" max="10080" oninput="onPhotoShift()" onchange="onPhotoShift(true)"> 时差(分)</label>
         <button class="btn" onclick="buildPhotoRows()">生成预览</button>
         <button class="btn ghost" id="photoOnlySel" onclick="toggleMediaOnlySel('photo')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <button class="btn ghost" id="photoOnlyConflict" onclick="toggleMediaOnlyConflict('photo')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
-        <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}</span>
+        <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}（可写 {seq:3} 补零）</span>
       </div>
       <div class="medialist" id="photoList">
-        <div class="mediempty">选好目录后点「扫描照片」；没有 EXIF 拍摄时间的会回退到文件修改时间，并标「无拍摄时间」。</div>
+        <div class="mediempty">选好目录后点「扫描照片」；时间优先取 EXIF，其次从文件名识别（mmexport / 微信图片 / Screenshot / IMG_ 等），最后回退到文件修改时间。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="photoPick"></span>
@@ -700,13 +703,14 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <button class="btn ghost" id="musicOnlyConflict" onclick="toggleMediaOnlyConflict('music')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
         <button class="btn" onclick="openTagFix()" title="把当前音乐目录里标签（标题/歌手/专辑等）的繁体字改成简体：先看清单再执行，可按批回滚">修正标签</button>
-        <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {name} {seq}</span>
+        <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {disc} {genre} {name} {seq}（可写 {track:2} 补零）</span>
       </div>
       <div class="medialist" id="musicList">
-        <div class="mediempty">支持 MP3（ID3v2）与 FLAC；读不到标签的会标「无标签」，可用原文件名兜底。</div>
+        <div class="mediempty">支持 MP3 / FLAC / M4A / WMA；读不到标签的会标「无标签」，可用原文件名兜底。</div>
       </div>
       <div class="mediafoot">
         <span class="hintline" id="musicPick"></span>
+        <span class="hintline" id="musicHealth"></span>
         <div class="spacer"></div>
         <button class="btn primary" onclick="executeMedia('music')" id="musicExec" disabled>执行改名</button>
       </div>
@@ -1156,6 +1160,7 @@ const SCAN_OPT_KEYS = ['recursive', 'includeDirs', 'lowerExt', 'autoDedupe'];  /
 // 不放进 rename_opts：那里按 checkbox id 收集，而本开关是按钮。
 const ONLY_SEL_KEY = 'rename-only-sel-v1';  // modified
 const ONLY_CONFLICT_KEY = 'rename-only-conflict-v1';  // modified: 「仅看冲突」单独一个键，同样跨刷新记住
+const PHOTO_SHIFT_KEY = 'rename-photo-shift-v1';  // modified: 照片页时差校正（分钟），只作用于生成的新名
 let _uiSaveTimer = null;  // modified
 
 const knownRuleIds = () => ((S.state && S.state.rules) || []).map(r => r.id);  // modified
@@ -1322,6 +1327,7 @@ async function boot(){
   }catch(e){}  // modified
   setOnlySel(onlySelSaved, true);  // modified: 静默恢复「仅看已选」按钮状态
   if(onlyConflictSaved) setOnlyConflict(true, true);  // modified: 两个互斥，冲突视图优先恢复
+  initPhotoShift();  // modified: 恢复上次的照片时差校正
   renderRules();
   renderAuth();
   loadPresets();
@@ -3633,34 +3639,93 @@ async function pickMediaFolder(inputId){
   }catch(e){ toast('选择失败：' + e.message, 'err'); }
 }
 
-function mediaDate(it){
-  if(it.taken) return it.taken.slice(0, 10);
-  const d = new Date((it.mtime || 0) * 1000);
+// modified: 照片页时差校正——相机时钟错了或时区差 8 小时时，整批把时间挪正。
+// 只影响生成的新文件名与显示，不写回文件时间/EXIF；范围 ±7 天（10080 分）。
+function photoShiftMin(){
+  const el = $('photoShift');
+  const n = el ? Number(el.value) : 0;
+  return Number.isFinite(n) ? Math.max(-10080, Math.min(10080, Math.round(n))) : 0;
+}
+
+function onPhotoShift(normalize){
+  const el = $('photoShift');
+  const n = photoShiftMin();
+  if(normalize && el) el.value = String(n);
+  try{ localStorage.setItem(PHOTO_SHIFT_KEY, String(n)); }catch(e){}
+  if(MEDIA.photo.items.length) buildMediaRows('photo');
+}
+
+function initPhotoShift(){
+  let v = 0;
+  try{
+    const s = localStorage.getItem(PHOTO_SHIFT_KEY);
+    if(s !== null && s !== '') v = Number(s) || 0;
+  }catch(e){}
+  const el = $('photoShift');
+  if(el) el.value = String(Math.max(-10080, Math.min(10080, Math.round(v))));
+}
+
+// modified: 统一算「有效时间」毫秒数：EXIF/文件名时间优先，否则 mtime；shift 仅照片页传。
+function mediaEffectiveMs(it, shift){
+  let ms = 0;
+  const m = it && it.taken ? /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(it.taken) : null;
+  if(m) ms = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  if(!ms) ms = ((it && it.mtime) || 0) * 1000;
+  return ms + (shift || 0) * 60000;
+}
+
+function mediaDate(it, shift){
+  const d = new Date(mediaEffectiveMs(it, shift));
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 
-function mediaTime(it){
-  if(it.taken) return it.taken.slice(11, 19).replace(/:/g, '');
-  const d = new Date((it.mtime || 0) * 1000);
+function mediaTime(it, shift){
+  const d = new Date(mediaEffectiveMs(it, shift));
   return pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
 }
 
-function expandMediaTpl(tpl, it, i, total){
+// modified: 照片按拍摄时间排序后编号——{seq} 才是真正的拍摄先后（连拍/同秒靠它区分），
+// 相同时间保持扫描原序（稳定排序）。时差校正不改变相对顺序，这里按原始时间排即可。
+function sortPhotoItems(items){
+  return (items || []).map((it, i) => ({it, i}))
+    .sort((a, b) => (mediaEffectiveMs(a.it, 0) - mediaEffectiveMs(b.it, 0)) || (a.i - b.i))
+    .map(x => x.it);
+}
+
+// modified: 模板变量支持 {key:N} 补零（如 {track:2} → 01、{seq:3} → 001）；
+// 不认识的花括号原样保留。音乐页不带照片时差。
+function expandMediaTpl(tpl, it, i, total, kind){
   const ext = extOf(it.name);
   const stem = ext ? it.name.slice(0, -ext.length) : it.name;
   const width = Math.max(2, String(total).length);
+  const shift = kind === 'photo' ? photoShiftMin() : 0;
   const vals = {
     name: stem,
     seq: String(i + 1).padStart(width, '0'),
-    date: mediaDate(it),
-    time: mediaTime(it),
+    date: mediaDate(it, shift),
+    time: mediaTime(it, shift),
     make: it.make || '', model: it.model || '',
     w: String(it.width || ''), h: String(it.height || ''),
-    track: it.track || '', artist: it.artist || '',
+    track: it.track || '', disc: it.disc || '',
+    artist: it.artist || '', album_artist: it.album_artist || '',
     title: it.title || '', album: it.album || '', year: it.year || '',
+    genre: it.genre || '',
   };
-  let out = String(tpl || '');
-  Object.keys(vals).forEach(k => { out = out.split('{' + k + '}').join(vals[k]); });
+  let missing = false;
+  let out = String(tpl || '').replace(/\{(\w+)(?::(\d{1,2}))?\}/g, (m0, k, pad) => {
+    if(!Object.prototype.hasOwnProperty.call(vals, k)) return m0;
+    let v = String(vals[k] == null ? '' : vals[k]);
+    if(!v) missing = true;
+    if(pad && /^\d+$/.test(v)) v = v.padStart(Number(pad), '0');
+    return v;
+  });
+  if(missing){
+    // modified: 标签缺项时别在名字里留下多余分隔符（{track}_{artist}_{title} 缺前两项 → "稻香" 而不是 "__稻香"）
+    out = out.replace(/[ \t]+/g, ' ')
+             .replace(/[ \t]*[_\-–—](?:[ \t]*[_\-–—])+[ \t]*/g, m => (m.includes('_') ? '_' : ' - '))
+             .replace(/^[\s_\-–—.]+|[\s_\-–—.]+$/g, '')
+             .trim();
+  }
   return out;
 }
 
@@ -3680,9 +3745,12 @@ async function scanMedia(kind){
     st.items = r.items || [];
     st.sid = r.sid;
     st.root = r.root;
+    st.health = isPhoto ? '' : healthText(r.missing || {});
     buildMediaRows(kind);
-    const extra = isPhoto ? ('，其中 ' + (r.with_meta || 0) + ' 张有拍摄时间')
-                          : ('，其中 ' + (r.with_meta || 0) + ' 个读到标签');
+    const extra = isPhoto
+      ? ('，其中 ' + (r.with_meta || 0) + ' 张有 EXIF 时间'
+         + (r.from_filename ? '、' + r.from_filename + ' 张从文件名识别' : ''))
+      : ('，其中 ' + (r.with_meta || 0) + ' 个读到标签' + (st.health ? '；' + st.health : ''));
     toast('扫描到 ' + (r.count || 0) + ' 个文件' + extra + (r.truncated ? '（已达上限截断）' : ''), 'ok');
   }catch(e){ toast('扫描失败：' + e.message, 'err'); }
 }
@@ -3695,11 +3763,12 @@ function buildMediaRows(kind){
   const tplEl = $(kind === 'photo' ? 'photoTpl' : 'musicTpl');
   const fallback = kind === 'photo' ? '{date}_{time}_{seq}' : '{track}_{artist}_{title}';
   const tpl = String(tplEl.value || '').trim() || fallback;
+  const src = kind === 'photo' ? sortPhotoItems(st.items) : st.items;
   st.rows = [];
   const seen = new Map();
-  st.items.forEach((it, i) => {
+  src.forEach((it, i) => {
     const ext = extOf(it.name);
-    const base = expandMediaTpl(tpl, it, i, st.items.length).trim();
+    const base = expandMediaTpl(tpl, it, i, src.length, kind).trim();
     const nn = base ? withExt(base, ext) : it.name;
     let status = 'ok';
     if(!base) status = 'invalid';
@@ -3717,9 +3786,34 @@ function buildMediaRows(kind){
   renderMedia(kind);
 }
 
+function healthText(m){
+  const parts = [];
+  if(m.no_meta) parts.push('无标签 ' + m.no_meta);
+  ['title', 'artist', 'album', 'track', 'year'].forEach((k, i) => {
+    if(m[k]) parts.push('缺' + ['标题', '歌手', '专辑', '曲目', '年份'][i] + ' ' + m[k]);
+  });
+  return parts.length ? '标签体检：' + parts.join('、') : '标签完整';
+}
+
+function photoTimeText(r){
+  const sh = photoShiftMin();
+  const d = new Date(mediaEffectiveMs(r, sh));
+  const base = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+    + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  return base;
+}
+
 function mediaMetaText(kind, r){
   if(kind === 'photo'){
-    const t = r.taken ? r.taken.slice(0, 16) : '无拍摄时间';
+    let t;
+    if(r.taken){
+      t = photoTimeText(r);
+      if(r.taken_src === 'filename') t += '（文件名时间）';
+    }else{
+      t = '无拍摄时间（用文件时间 ' + photoTimeText(r) + '）';
+    }
+    const sh = photoShiftMin();
+    if(sh) t += ' 时差' + (sh > 0 ? '+' : '') + sh + '分';
     const cam = [r.make, r.model].filter(Boolean).join(' ');
     const size = (r.width && r.height) ? (r.width + '×' + r.height) : '';
     return [t, cam, size].filter(Boolean).join(' · ');
@@ -3727,6 +3821,7 @@ function mediaMetaText(kind, r){
   const bits = [];
   if(r.album) bits.push(r.album);
   if(r.artist) bits.push(r.artist);
+  if(r.disc) bits.push('第' + r.disc + '碟');
   if(!r.has_meta) bits.push('无标签');
   return bits.filter(Boolean).join(' · ') || '无标签';
 }
@@ -3780,13 +3875,14 @@ function renderMedia(kind){
     if(st.onlySel && !r.selected) return '';  // modified: 「仅看已选」只影响显示
     if(st.onlyConflict && r.status !== 'conflict') return '';  // modified: 「仅看冲突」只影响显示
     const meta = mediaMetaText(kind, r);
+    const metaBad = kind === 'photo' ? !r.taken : !r.has_meta;
     const cls = r.status === 'ok' ? '' : (r.status === 'unchanged' ? '' : 'conflict');
     return '<div class="mrow">'
       + '<input type="checkbox" data-mchk="' + i + '" ' + (r.selected ? 'checked' : '')
       + (r.status === 'ok' ? '' : ' disabled') + '>'
       + '<span class="mold" title="' + esc(r.old_name) + '">' + esc(r.old_name) + '</span>'
       + '<input type="text" data-medit="' + i + '" value="' + esc(r.new_name) + '" spellcheck="false">'
-      + '<span class="mmeta ' + (r.has_meta ? '' : 'bad') + '" title="' + esc(meta) + '">' + esc(meta) + '</span>'
+      + '<span class="mmeta ' + (metaBad ? 'bad' : '') + '" title="' + esc(meta) + '">' + esc(meta) + '</span>'
       + '<span class="mstat ' + cls + '">' + esc(mediaStatusText(r.status)) + '</span>'
       + '</div>';
   }).join('') || ('<div class="mediempty">' + (st.onlyConflict  // modified
@@ -3827,9 +3923,20 @@ function updateMediaFoot(kind){
   const st = MEDIA[kind];
   const isPhoto = kind === 'photo';
   const picks = st.rows.filter(r => r.selected && r.status === 'ok' && r.new_name !== r.old_name);
-  $(isPhoto ? 'photoPick' : 'musicPick').textContent = st.rows.length
-    ? ('共 ' + st.rows.length + ' 个，待改 ' + picks.length + ' 个')
-    : '';
+  let pickText = st.rows.length ? ('共 ' + st.rows.length + ' 个，待改 ' + picks.length + ' 个') : '';
+  if(isPhoto && st.rows.length){
+    const fromFn = st.rows.filter(r => r.taken && r.taken_src === 'filename').length;
+    const noTime = st.rows.filter(r => !r.taken).length;
+    if(fromFn || noTime){
+      const bits = [];
+      if(fromFn) bits.push('文件名 ' + fromFn);
+      if(noTime) bits.push('文件时间 ' + noTime);
+      pickText += ' · 无EXIF ' + (fromFn + noTime) + '（' + bits.join(' / ') + '）';
+    }
+  }
+  $(isPhoto ? 'photoPick' : 'musicPick').textContent = pickText;
+  const healthEl = $('musicHealth');
+  if(healthEl) healthEl.textContent = (kind === 'music' && st.rows.length && st.health) ? st.health : '';
   const btn = $(isPhoto ? 'photoExec' : 'musicExec');
   if(btn) btn.disabled = !picks.length;
   const statEl = $(isPhoto ? 'photoStat' : 'musicStat');

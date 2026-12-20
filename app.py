@@ -809,13 +809,20 @@ class Api:
                 taken = exif.normalize_exif_time(
                     meta.get('datetime_original') or meta.get('datetime_digitized')
                     or meta.get('datetime'))
+                taken_src = 'exif' if taken else ''
+                if not taken:
+                    # 微信/截图/手机相机常无 EXIF，但文件名里带时间；
+                    # 先认文件名，再回退到文件修改时间（前端用 mtime）。
+                    taken = exif.time_from_filename(it['name'])
+                    taken_src = 'filename' if taken else 'mtime'
                 base.update({
                     'taken': taken,
+                    'taken_src': taken_src,
                     'make': meta.get('make', ''),
                     'model': meta.get('model', ''),
                     'width': meta.get('width') or 0,
                     'height': meta.get('height') or 0,
-                    'has_meta': bool(taken),
+                    'has_meta': taken_src == 'exif',
                 })
             else:
                 meta = id3.read_meta(it['path'])
@@ -823,6 +830,9 @@ class Api:
                     'title': meta.get('title', ''),
                     'artist': meta.get('artist', ''),
                     'album': meta.get('album', ''),
+                    'album_artist': meta.get('album_artist', ''),
+                    'genre': meta.get('genre', ''),
+                    'disc': id3.track_no(meta.get('disc')),
                     'track': id3.track_no(meta.get('track')),
                     'year': str(meta.get('year', ''))[:4],
                     'has_meta': bool(meta),
@@ -836,10 +846,23 @@ class Api:
             _SESSION['sid'] = uuid.uuid4().hex[:12]
             _SESSION['batch_done'] = False
             sid = _SESSION['sid']
-        return {'ok': True, 'root': os.path.abspath(root), 'sid': sid,
-                'count': len(out), 'truncated': truncated,
-                'with_meta': sum(1 for x in out if x['has_meta']),
-                'items': out}
+        res = {'ok': True, 'root': os.path.abspath(root), 'sid': sid,
+               'count': len(out), 'truncated': truncated,
+               'with_meta': sum(1 for x in out if x['has_meta']),
+               'items': out}
+        if photo:
+            res['from_filename'] = sum(1 for x in out if x.get('taken_src') == 'filename')
+        else:
+            # 标签体检：让用户一眼看到缺什么，而不是改完才发现歌手/专辑是空的
+            res['missing'] = {
+                'no_meta': sum(1 for x in out if not x['has_meta']),
+                'title': sum(1 for x in out if not x['title']),
+                'artist': sum(1 for x in out if not x['artist']),
+                'album': sum(1 for x in out if not x['album']),
+                'track': sum(1 for x in out if not x['track']),
+                'year': sum(1 for x in out if not x['year']),
+            }
+        return res
 
     # ---------- 执行 ----------
     @staticmethod

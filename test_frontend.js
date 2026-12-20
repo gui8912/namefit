@@ -715,5 +715,42 @@ assert.strictEqual(
   await run('scan(true, true)');
   assert.strictEqual(scanBody.keep_batch, true, '回显重扫要保留批次标记');
 
+  // modified: 媒体页新特性——模板补零、照片时差、拍摄时间排序、标签体检文案
+  assert.strictEqual(
+    run("expandMediaTpl('{track:2}_{disc:2}_{artist}', {name:'a.mp3', track:'3', disc:'1', artist:'张三'}, 0, 1, 'music')"),
+    '03_01_张三', '曲目/碟号可用 {track:2} 补零');
+  assert.strictEqual(
+    run("expandMediaTpl('{track:2}', {name:'a.mp3', track:''}, 0, 1, 'music')"),
+    '', '空值不应被当成数字补零');
+  assert.strictEqual(
+    run("expandMediaTpl('{track}_{artist}_{title}', {name:'rice.m4a', title:'稻香'}, 0, 1, 'music')"),
+    '稻香', '缺项时不留多余下划线');
+  assert.strictEqual(
+    run("expandMediaTpl('{artist} - {title}', {name:'a.flac', title:'晴天', artist:''}, 0, 1, 'music')"),
+    '晴天', '缺项时不留多余横线');
+  assert.strictEqual(
+    run("expandMediaTpl('{artist} - {album} - {title}', {name:'a.flac', title:'晴天', artist:'周杰伦', album:''}, 0, 1, 'music')"),
+    '周杰伦 - 晴天', '中间项缺失只保留一个分隔符');
+  assert.strictEqual(
+    run("expandMediaTpl('{track:2}_{disc:2}_{artist} - {title}', {name:'rice.m4a', title:'稻香', disc:'5'}, 0, 1, 'music')"),
+    '05_稻香', '两段分隔符相邻时合并成第一个（下划线优先）');
+  assert.strictEqual(
+    run("expandMediaTpl('{artist}_{title}', {name:'a.flac', title:'晴天', artist:'A_B'}, 0, 1, 'music')"),
+    'A_B_晴天', '没有缺项时不改动标签里的原有字符');
+  fakeEl('photoShift').value = '60';
+  assert.strictEqual(
+    run("expandMediaTpl('{date}_{time}', {name:'a.jpg', taken:'2026-05-01 08:15:30', mtime:0}, 0, 1, 'photo')"),
+    '2026-05-01_091530', '照片时差 +60 分钟要同时作用于日期和时间');
+  assert.strictEqual(
+    run("expandMediaTpl('{date}_{time}', {name:'a.jpg', taken:'2026-05-01 08:15:30', mtime:0}, 0, 1, 'music')"),
+    '2026-05-01_081530', '音乐页不应套用照片时差');
+  fakeEl('photoShift').value = '0';
+  const photoOrder = Array.from(run(
+    "sortPhotoItems([{name:'late.jpg', taken:'', mtime:1800000000}, {name:'early.jpg', taken:'2026-05-01 08:00:00', mtime:0}]).map(x => x.name)"));
+  assert.deepStrictEqual(photoOrder, ['early.jpg', 'late.jpg'], '照片按拍摄时间排序（无时间用 mtime 兜底）');
+  assert.strictEqual(
+    run("healthText({no_meta:2, title:1, artist:3, album:0, track:1, year:0})"),
+    '标签体检：无标签 2、缺标题 1、缺歌手 3、缺曲目 1');
+
   console.log('frontend tests: OK');
 })().catch(e => { console.error(e); process.exitCode = 1; });

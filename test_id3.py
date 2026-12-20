@@ -97,6 +97,12 @@ class Id3Test(unittest.TestCase):
             self.assertEqual(id3.read_meta(self._write(data)), {})
         self.assertEqual(id3.read_meta(os.path.join(self.dir, 'none.mp3')), {})
 
+    def test_disc_tags(self):
+        data = build_id3(3, [_frame_v23('TIT2', '歌'), _frame_v23('TPOS', '1/2')])
+        self.assertEqual(id3.read_meta(self._write(data)).get('disc'), '1/2')
+        fl = build_flac([('TITLE', '歌'), ('DISCNUMBER', '2')])
+        self.assertEqual(id3.read_meta(self._write(fl, 'd.flac')).get('disc'), '2')
+
     def test_track_no(self):
         self.assertEqual(id3.track_no('3/12'), '3')
         self.assertEqual(id3.track_no('07'), '07')

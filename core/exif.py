@@ -10,7 +10,9 @@ EXIF 结构提示（便于日后维护）：
     TIFF头: "II"/"MM" + 0x2A + IFD0偏移
     IFD: 条目数(2) + N*(tag 2 / type 2 / count 4 / 值或偏移 4) + 下一个IFD偏移(4)
 """
+import datetime
 import os
+import re
 import struct
 
 # ---- 用到的 tag ----
@@ -203,3 +205,90 @@ def normalize_exif_time(s):
     if out[:4] == '0000' or out[5:7] == '00' or out[8:10] == '00':
         return ''
     return out
+
+
+# ============================================================
+# 文件名时间识别：微信导出 / 截图 / 手机相机常把时间写在文件名里，
+# 且这些文件（尤其微信）通常没有 EXIF，光靠文件修改时间会全乱。
+# 只做保守匹配，格式不认识就返回空串，让调用方回退到文件时间。
+# ============================================================
+
+_EPOCH_PREFIX_RE = re.compile(r'(?:mmexport|wx_camera|microMsg)[._\-]?(\d{13}|\d{10})(?!\d)', re.I)
+_EPOCH_BARE_RE = re.compile(r'^(\d{13})(?:[_\-.]|$)')
+_WECHAT_CN_RE = re.compile(r'微信图片[_\-]?(\d{14})(?!\d)')
+_PREFIX_DT_RE = re.compile(
+    r'(?:^|[._\-])(?:IMG|VID|PXL|MVIMG|PANO|BURST|petal|SVID)[_\-]?(\d{8})[_\-](\d{6})\d{0,4}(?!\d)',
+    re.I)
+_SCREEN_COMPACT_RE = re.compile(
+    r'(?:Screenshot|Screen[ _]?Shot|屏幕截图|截屏)[ _\-]*(\d{8})[_\-](\d{6})(?!\d)', re.I)
+_SCREEN_SEP_RE = re.compile(
+    r'(?:Screenshot|Screen[ _]?Shot|屏幕截图|截屏)[ _\-]*(\d{4})[-_.](\d{2})[-_.](\d{2})'
+    r'[ _T\-](\d{2})[-_.:]?(\d{2})(?:[-_.:]?(\d{2}))?', re.I)
+_ISO_DT_RE = re.compile(
+    r'(?:^|[ _\-.\[(])(\d{4})[-_.](\d{2})[-_.](\d{2})'
+    r'[ _T\-](\d{2})[-_.:]?(\d{2})(?:[-_.:]?(\d{2}))?')
+
+
+def _dt_text(y, mo, d, h='0', mi='0', s='0'):
+    try:
+        y, mo, d = int(y), int(mo), int(d)
+        h, mi, s = int(h or 0), int(mi or 0), int(s or 0)
+        if not (1990 <= y <= 2100):
+            return ''
+        dt = datetime.datetime(y, mo, d, h, mi, s)
+    except (TypeError, ValueError):
+        return ''
+    return dt.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _epoch_text(digits):
+    """10/13 位 Unix 时间戳 → 本地时间字符串；13 位取前 10 位（秒）。"""
+    sec = int(digits[:10])
+    if not (86400 <= sec <= 4102444800):      # 1970-01-02 ~ 2100 年
+        return ''
+    try:
+        dt = datetime.datetime.fromtimestamp(sec)
+    except (OverflowError, OSError, ValueError):
+        return ''
+    return dt.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def time_from_filename(name):
+    """从文件名提取拍摄/导出时间（'YYYY-MM-DD HH:MM:SS'），认不出返回空串。
+
+    支持：mmexport/wx_camera/microMsg + 时间戳、纯 13 位时间戳、
+    微信图片_YYYYMMDDHHMMSS、IMG_/VID_/PXL_/petal_ 等 Android 相机、
+    Screenshot / 屏幕截图、通用 YYYY-MM-DD_HHMMSS 形式。
+    """
+    stem = os.path.splitext(os.path.basename(str(name or '')))[0]
+    if not stem:
+        return ''
+
+    m = _EPOCH_PREFIX_RE.search(stem) or _EPOCH_BARE_RE.search(stem)
+    if m:
+        return _epoch_text(m.group(1))
+
+    m = _WECHAT_CN_RE.search(stem)
+    if m:
+        d = m.group(1)
+        return _dt_text(d[:4], d[4:6], d[6:8], d[8:10], d[10:12], d[12:14])
+
+    m = _PREFIX_DT_RE.search(stem)
+    if m:
+        d, t = m.group(1), m.group(2)
+        return _dt_text(d[:4], d[4:6], d[6:8], t[:2], t[2:4], t[4:6])
+
+    m = _SCREEN_COMPACT_RE.search(stem)
+    if m:
+        d, t = m.group(1), m.group(2)
+        return _dt_text(d[:4], d[4:6], d[6:8], t[:2], t[2:4], t[4:6])
+
+    m = _SCREEN_SEP_RE.search(stem)
+    if m:
+        return _dt_text(*m.groups())
+
+    m = _ISO_DT_RE.search(stem)
+    if m:
+        return _dt_text(*m.groups())
+
+    return ''

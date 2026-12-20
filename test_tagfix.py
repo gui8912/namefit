@@ -66,9 +66,21 @@ def _mp4_stco(offset, count=1):
     return _mp4_box(b'stco', payload)
 
 
+def _mp4_disk_item(num, total):
+    data = struct.pack('>I', 0) + b'\x00\x00\x00\x00' + struct.pack('>HH', num, total)
+    return _mp4_box(b'disk', _mp4_box(b'data', data))
+
+
 def build_m4a(items, moov_first=True, with_stco=True):
     ftyp = _mp4_box(b'ftyp', b'M4A \x00\x00\x00\x00M4A mp42isom')
-    ilst = _mp4_box(b'ilst', b''.join(_mp4_item(k, v) for k, v in items))
+    parts = []
+    for it in items:
+        if len(it) == 3 and it[2] == 'disk':
+            parts.append(_mp4_disk_item(it[0], it[1]))
+        else:
+            k, v = it
+            parts.append(_mp4_item(k, v))
+    ilst = _mp4_box(b'ilst', b''.join(parts))
     meta = _mp4_box(b'meta', b'\x00\x00\x00\x00' + ilst)
     udta = _mp4_box(b'udta', meta)
     mdat_payload = b'FAKEAUDIO' * 12
@@ -164,6 +176,12 @@ class TagFixTest(unittest.TestCase):
         self.assertEqual(m2['album'], '專輯名')
         self.assertEqual(m2['album_artist'], '群星')
         self.assertEqual(m2['genre'], '經典')
+
+    def test_read_disc_m4a_wma(self):
+        p = self.put('d.m4a', build_m4a([(b'\xa9nam', '歌'), (2, 3, 'disk')]))
+        self.assertEqual(id3.read_meta(p).get('disc'), '2/3')
+        p2 = self.put('d.wma', build_wma(title='歌', ecd=[('WM/PartOfSet', '1/2')]))
+        self.assertEqual(id3.read_meta(p2).get('disc'), '1/2')
 
     def test_gbk_in_id3_encoding_zero(self):
         # 老中文 MP3 把 GBK 写进 0 号编码：要能解出汉字，转简才有意义

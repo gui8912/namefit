@@ -110,6 +110,26 @@ class ExifTest(unittest.TestCase):
             self.assertEqual(exif.read_meta(self._write(data, 'bad.jpg')), {})
         self.assertEqual(exif.read_meta(os.path.join(self.dir, 'missing.jpg')), {})
 
+    def test_time_from_filename(self):
+        import time as _time
+        tf = exif.time_from_filename
+        self.assertEqual(tf('IMG_20240501_081530.jpg'), '2024-05-01 08:15:30')
+        self.assertEqual(tf('PXL_20240501_081530123.jpg'), '2024-05-01 08:15:30')
+        self.assertEqual(tf('微信图片_20231201120000.jpg'), '2023-12-01 12:00:00')
+        self.assertEqual(tf('Screenshot_2024-05-01-14-30-00.png'), '2024-05-01 14:30:00')
+        self.assertEqual(tf('Screenshot_20240501-143000.png'), '2024-05-01 14:30:00')
+        self.assertEqual(tf('2026-05-01_081530.jpg'), '2026-05-01 08:15:30')
+        # 时间戳按本机时区还原，换算回秒应等于原值
+        got = tf('mmexport1558917077388.jpg')
+        self.assertRegex(got, r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')
+        self.assertEqual(int(_time.mktime(_time.strptime(got, '%Y-%m-%d %H:%M:%S'))), 1558917077)
+        self.assertEqual(tf('wx_camera_1515853684028.jpg'),
+                         _time.strftime('%Y-%m-%d %H:%M:%S', _time.localtime(1515853684)))
+        # 认不出 / 非法日期一律空串，交给 mtime 兜底
+        for bad in ('DSC_0001.jpg', 'IMG_0001.jpg', '2026-99-99_081530.jpg',
+                    'mmexport123.jpg', '报告.docx', ''):
+            self.assertEqual(tf(bad), '', bad)
+
     def test_normalize_exif_time(self):
         self.assertEqual(exif.normalize_exif_time('2026:12:07 14:30:00'),
                          '2026-12-07 14:30:00')

@@ -12,7 +12,7 @@ import struct
 # ID3v2 里用到的帧 -> 内部键
 _FRAME_MAP = {
     'TIT2': 'title', 'TPE1': 'artist', 'TALB': 'album',
-    'TRCK': 'track', 'TYER': 'year', 'TDRC': 'year',
+    'TRCK': 'track', 'TPOS': 'disc', 'TYER': 'year', 'TDRC': 'year',
     'TPE2': 'album_artist', 'TCON': 'genre',
 }
 
@@ -129,7 +129,7 @@ def _parse_vorbis(data):
     """Vorbis Comment：厂商长度+串，然后 条目数，每条「KEY=值」。"""
     out = {}
     keymap = {'TITLE': 'title', 'ARTIST': 'artist', 'ALBUM': 'album',
-              'TRACKNUMBER': 'track', 'DATE': 'year',
+              'TRACKNUMBER': 'track', 'DISCNUMBER': 'disc', 'DATE': 'year',
               'ALBUMARTIST': 'album_artist', 'GENRE': 'genre'}
     try:
         pos = 0
@@ -230,6 +230,12 @@ def _read_mp4(f):
     if not ilst:
         return out
     for typ, ps, pe in _mp4_iter_atoms(f, ilst[0], ilst[1]):
+        if typ == b'disk':                      # 碟号是二进制（uint16 号 + uint16 总数），不是文本
+            if 'disc' not in out:
+                val = _mp4_disc_text(f, ps, pe)
+                if val:
+                    out['disc'] = val
+            continue
         key = _MP4_TEXT_KEYS.get(typ)
         if not key or key in out:
             continue
@@ -237,6 +243,18 @@ def _read_mp4(f):
         if val:
             out[key] = val
     return out
+
+
+def _mp4_disc_text(f, start, end):
+    for typ, ps, pe in _mp4_iter_atoms(f, start, end):
+        if typ != b'data' or pe - ps < 12:
+            continue
+        f.seek(ps + 8)                           # 跳过 type/flags + locale
+        num, total = struct.unpack('>HH', f.read(4))
+        if num <= 0:
+            return ''
+        return ('%d/%d' % (num, total)) if total else str(num)
+    return ''
 
 
 def _mp4_item_text(f, start, end):
@@ -267,7 +285,8 @@ _ASF_EXT_CONTENT_DESC = b'\x40\xa4\xd0\xd2\x07\xe3\xd2\x11\x97\xf0\x00\xa0\xc9\x
 
 _ASF_ECD_KEYS = {
     'WM/AlbumTitle': 'album', 'WM/AlbumArtist': 'album_artist',
-    'WM/Genre': 'genre', 'WM/TrackNumber': 'track', 'WM/Year': 'year',
+    'WM/Genre': 'genre', 'WM/TrackNumber': 'track', 'WM/PartOfSet': 'disc',
+    'WM/Year': 'year',
 }
 
 
