@@ -411,6 +411,17 @@ class EngineSafetyTest(unittest.TestCase):
         self.assertIn('a.txt', [i['name'] for i in items2])  # modified
         self.assertNotIn('子目录', [i['name'] for i in items2])  # modified
 
+    def test_include_dirs_nested_needs_recursive(self):  # modified
+        """「包含文件夹」只列当层；子文件夹里的子文件夹要开「含子目录」才遍历。"""
+        os.makedirs(os.path.join(self.dir, '甲', '乙', '丙'))
+        items, _ = engine.scan(self.dir, include_dirs=True)
+        self.assertEqual([i['name'] for i in items], ['甲'],
+                         '不递归时只列当前层文件夹')
+        items2, _ = engine.scan(self.dir, recursive=True, include_dirs=True)
+        self.assertEqual([(i['name'], i['is_dir']) for i in items2],
+                         [('甲', True), ('乙', True), ('丙', True)],
+                         '递归 + 包含文件夹 要列出每一层子文件夹')
+
     def test_duplicate_source_is_skipped(self):
         src = self.make('A.txt', 'A')
         res = engine.execute(self.dir, [

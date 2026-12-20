@@ -50,6 +50,8 @@ header{
 .btn.primary:hover{background:var(--accent-d)}
 .btn.ghost{background:transparent;border-color:var(--line2);color:var(--muted)}
 .btn.ghost:hover{color:var(--fg)}
+/* 列表顶部筛选类按钮的「已开启」态：与标签页一致用淡蓝底 + 蓝框，一眼看出列表被过滤了 */
+.btn.ghost.on{color:#dbe8ff;background:rgba(76,141,255,.20);border-color:rgba(76,141,255,.55)}
 .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
 .btn.sm{padding:4px 9px;font-size:12px}
 .sel{
@@ -513,8 +515,8 @@ details.cfg .inner{padding:0 11px 11px}
       <!-- modified: 两行分组：设置+预览 / 筛选+列表；原列表行的「只改主名、生成预览、恢复规则计算」上移到第一行 -->
       <div class="toolbar settingsbar">
         <!-- modified: 默认勾选 + change 时写盘记忆，刷新后恢复上次选择 -->
-        <label class="chk"><input type="checkbox" id="recursive" onchange="scan(); saveUiState()"> 含子目录</label>
-        <label class="chk"><input type="checkbox" id="includeDirs" onchange="saveUiState()"> 包含文件夹</label>
+        <label class="chk" title="递归遍历所有子目录（可多层）。想列出「子文件夹里的子文件夹」必须勾它"><input type="checkbox" id="recursive" onchange="scan(); saveUiState()"> 含子目录</label>
+        <label class="chk" title="把文件夹也列入清单。只列当前这一层的文件夹；要连各层子文件夹一起列，请同时勾「含子目录」"><input type="checkbox" id="includeDirs" onchange="saveUiState(); hintDirsNest(this.checked)"> 包含文件夹</label>
         <label class="chk"><input type="checkbox" id="lowerExt" onchange="schedulePreview(); saveUiState()"> 扩展名小写</label>
         <label class="chk"><input type="checkbox" id="autoDedupe" onchange="schedulePreview(); saveUiState()"> 冲突自动加序号</label>
         <!-- modified: 从列表行上移，紧挨含子目录 -->
@@ -578,6 +580,7 @@ details.cfg .inner{padding:0 11px 11px}
         <button class="btn ghost" onclick="checkAll(true)">全选</button>
         <button class="btn ghost" onclick="checkAll(false)">全不选</button>
         <button class="btn ghost" onclick="invertSelection()" title="把当前可见且可改的条目勾选状态反过来；被筛选隐藏的条目一律取消勾选">⇄ 反选</button>
+        <button class="btn ghost" id="btnOnlySel" onclick="toggleOnlySel()" title="只显示已勾选的行；再点一次恢复显示全部（名称筛选与执行范围不受影响）">仅看已选</button>
         <span class="vsep"></span>
         <button class="btn ghost" onclick="showAll()" title="取消拖放形成的聚焦，显示整个目录">显示全部</button>
         <button class="btn ghost" onclick="clearList()" title="清空列表，重新来过">清空列表</button>
@@ -650,6 +653,7 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="mlabel">命名模板</span>
         <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
         <button class="btn" onclick="buildPhotoRows()">生成预览</button>
+        <button class="btn ghost" id="photoOnlySel" onclick="toggleMediaOnlySel('photo')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <span class="hintline" id="photoStat">变量：{date} {time} {seq} {name} {make} {model} {w} {h}</span>
       </div>
       <div class="medialist" id="photoList">
@@ -676,6 +680,7 @@ details.cfg .inner{padding:0 11px 11px}
         <span class="mlabel">命名模板</span>
         <input id="musicTpl" value="{track}_{artist}_{title}" spellcheck="false" style="width:280px">
         <button class="btn" onclick="buildMusicRows()">生成预览</button>
+        <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <span class="hintline" id="musicStat">变量：{track} {artist} {title} {album} {year} {name} {seq}</span>
       </div>
       <div class="medialist" id="musicList">
@@ -1020,6 +1025,7 @@ const S = {
   timer: null,
   loading: false,
   sortDesc: false,
+  onlySel: false,
   presets: [],
   scanSeq: 0,
   previewSeq: 0,
@@ -1101,6 +1107,9 @@ const UI_COOKIE_KEY = 'rename_rules';  // modified
 // modified: 保持老格式不变，换端口（服务台动态端口）时也能兜底恢复选项。
 const UI_OPTS_COOKIE_KEY = 'rename_opts';  // modified
 const SCAN_OPT_KEYS = ['recursive', 'includeDirs', 'lowerExt', 'autoDedupe'];  // modified
+// modified: 「仅看已选」是有意的视图开关，单独记一个键；换端口丢了也只是少记一次偏好。
+// 不放进 rename_opts：那里按 checkbox id 收集，而本开关是按钮。
+const ONLY_SEL_KEY = 'rename-only-sel-v1';  // modified
 let _uiSaveTimer = null;  // modified
 
 const knownRuleIds = () => ((S.state && S.state.rules) || []).map(r => r.id);  // modified
@@ -1260,6 +1269,9 @@ async function boot(){
   // modified: 浏览器刷新会自行恢复表单控件状态，必须显式写一遍以免读到旧值。
   applyScanOpts(defaultScanOpts());  // modified
   applyUiState(loadUiState());  // modified: 有存档恢复上次勾选与扫描选项，没有则用默认值
+  let onlySelSaved = false;  // modified
+  try{ onlySelSaved = localStorage.getItem(ONLY_SEL_KEY) === '1'; }catch(e){}  // modified
+  setOnlySel(onlySelSaved, true);  // modified: 静默恢复「仅看已选」按钮状态
   renderRules();
   renderAuth();
   loadPresets();
@@ -1981,8 +1993,63 @@ function rowVisible(r){
   return oldN.includes(kw) || newN.includes(kw);
 }
 
+// modified: 列表实际显示条件 = 名称筛选通过 且（未开「仅看已选」或本行已勾选）。
+// 只影响显示：全选 / 反选 / 执行范围仍按 rowVisible 算，避免「只看已选」时全选变没反应、
+// 或把被隐藏的行悄悄带进执行。
+function shownRow(r){
+  return rowVisible(r) && (!S.onlySel || !!r.selected);
+}
+
+// 列表被「仅看已选」过滤到一条不剩时的占位提示，避免看着像文件凭空消失。
+function syncOnlySelEmpty(count){
+  let el = $('onlySelEmpty');
+  const need = S.onlySel && S.rows.length > 0 && count === 0;
+  if(!need){ if(el) el.remove(); return; }
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'onlySelEmpty';
+    el.className = 'empty';
+    el.style.cssText = 'padding:26px 12px;text-align:center;color:var(--muted);font-size:12.5px';
+    $('tbl').appendChild(el);
+  }
+  el.textContent = S.rows.some(r => r.selected)
+    ? '当前名称筛选下没有已勾选的条目（清空「按名称筛选」可全部看到）'
+    : '当前没有已勾选的条目：点「全选」勾选，或再点一次「仅看已选」恢复显示全部';
+}
+
+function setOnlySel(on, silent){
+  S.onlySel = !!on;
+  try{ localStorage.setItem(ONLY_SEL_KEY, S.onlySel ? '1' : '0'); }catch(e){}
+  const b = $('btnOnlySel');
+  if(b){
+    b.classList.toggle('on', S.onlySel);
+    b.setAttribute('aria-pressed', S.onlySel ? 'true' : 'false');
+  }
+  if(!S.rows.length){ syncOnlySelEmpty(0); return; }
+  filterRows();
+  if(!silent){
+    let shown = 0;
+    for(const r of S.rows) if(shownRow(r)) shown++;
+    toast(S.onlySel
+      ? `仅看已选：显示 ${shown} 条 / 共 ${S.rows.length} 条`
+      : `恢复显示全部 ${S.rows.length} 条`, 'ok');
+  }
+}
+
+function toggleOnlySel(){ setOnlySel(!S.onlySel); }
+
+// modified: 勾了「包含文件夹」但没勾「含子目录」时，扫描只列当前这一层的文件夹，
+// 子文件夹里的文件夹不会出现——直接说出来，省得以为是漏扫。
+function hintDirsNest(on){
+  if(on && $('recursive') && !$('recursive').checked){
+    toast('只列当前层的文件夹；要连子文件夹里的文件夹一起列，请再勾「含子目录」', 'ok');
+  }
+}
+
 function syncHeaderCheckbox(){
-  const selectable = renderedRows().filter(r => r.status === 'ok' && rowVisible(r));
+  // modified: 用 shownRow —— 开着「仅看已选」时表头勾选框只按屏上看得见的行算状态，
+  // 否则列表里明明全勾着，表头却显示半选。
+  const selectable = renderedRows().filter(r => r.status === 'ok' && shownRow(r));
   const n = selectable.filter(r => r.selected).length;
   $('hchk').checked = selectable.length > 0 && n === selectable.length;
   $('hchk').indeterminate = n > 0 && n < selectable.length;
@@ -2034,6 +2101,7 @@ function renderRows(){
         e.target.checked = row.selected;
         e.target.closest('.row').classList.toggle('sel', row.selected);
         updateStatFromRows();
+        if(S.onlySel) filterRows();  // modified: 取消勾选的行在「仅看已选」下随即隐藏
       }
     });
   });
@@ -2065,10 +2133,14 @@ function renderRows(){
 
 function filterRows(){
   const byId = new Map(S.rows.map(r => [r.id, r]));
+  let shown = 0;
   document.querySelectorAll('#tbl .row').forEach(el => {
     const row = byId.get(el.dataset.id);
-    el.style.display = row && rowVisible(row) ? '' : 'none';
+    const vis = !!row && shownRow(row);
+    el.style.display = vis ? '' : 'none';
+    if(vis) shown++;
   });
+  syncOnlySelEmpty(shown);
   syncHeaderCheckbox();
 }
 
@@ -2088,6 +2160,7 @@ function checkAll(on){
     }
   });
   refreshRenderedRows();
+  filterRows();  // modified: 勾选一变，开着「仅看已选」时可见行也跟着变
   updateStatFromRows();
   if(on){  // modified
     const msg = ['已勾选 ' + picked + ' 条可改条目'];  // modified
@@ -2116,6 +2189,7 @@ function invertSelection(){  // modified
     if(r.selected) picked++;  // modified
   });  // modified
   refreshRenderedRows();  // modified
+  filterRows();  // modified: 同上，开着「仅看已选」时按新勾选状态重新显示
   updateStatFromRows();  // modified
   const msg = ['反选后勾选 ' + picked + ' 条可改条目'];  // modified
   if(blocked) msg.push(blocked + ' 条因「无变化/冲突/非法」不可改');  // modified
@@ -3237,8 +3311,8 @@ async function aiSuggest(){
 // modified: 三个标签页共用同一套改名内核（两阶段改名、指纹校验、journal 回滚），
 // 照片/音乐只替换「怎么扫」和「怎么命名」，不另起一套写盘逻辑。
 const MEDIA = {
-  photo: {items: [], rows: [], sid: '', root: ''},
-  music: {items: [], rows: [], sid: '', root: ''},
+  photo: {items: [], rows: [], sid: '', root: '', onlySel: false},
+  music: {items: [], rows: [], sid: '', root: '', onlySel: false},
 };
 const TAB_KEY = 'rename-active-tab';
 
@@ -3377,6 +3451,18 @@ function mediaStatusText(s){
   return {ok: '可改', unchanged: '未变', conflict: '重名', invalid: '无效'}[s] || s;
 }
 
+// modified: 照片/音乐页的「仅看已选」，语义与文件页一致——只过滤显示，
+// 执行范围仍按勾选 + status=ok 算。
+function toggleMediaOnlySel(kind){
+  const st = MEDIA[kind];
+  st.onlySel = !st.onlySel;
+  renderMedia(kind);
+  if(!st.rows.length) return;
+  const n = st.rows.filter(r => r.selected).length;
+  toast(st.onlySel ? `仅看已选：显示 ${n} 条 / 共 ${st.rows.length} 条`
+                   : `恢复显示全部 ${st.rows.length} 条`, 'ok');
+}
+
 function renderMedia(kind){
   const st = MEDIA[kind];
   const box = $(kind === 'photo' ? 'photoList' : 'musicList');
@@ -3384,8 +3470,10 @@ function renderMedia(kind){
     box.innerHTML = '<div class="mediempty">还没有条目，先选目录并扫描。</div>';
     updateMediaFoot(kind);
     return;
-  }
+  }  const ob = $(kind === 'photo' ? 'photoOnlySel' : 'musicOnlySel');
+  if(ob) ob.classList.toggle('on', !!st.onlySel);
   box.innerHTML = st.rows.map((r, i) => {
+    if(st.onlySel && !r.selected) return '';  // modified: 「仅看已选」只影响显示
     const meta = mediaMetaText(kind, r);
     const cls = r.status === 'ok' ? '' : (r.status === 'unchanged' ? '' : 'conflict');
     return '<div class="mrow">'
@@ -3396,13 +3484,14 @@ function renderMedia(kind){
       + '<span class="mmeta ' + (r.has_meta ? '' : 'bad') + '" title="' + esc(meta) + '">' + esc(meta) + '</span>'
       + '<span class="mstat ' + cls + '">' + esc(mediaStatusText(r.status)) + '</span>'
       + '</div>';
-  }).join('');
+  }).join('') || '<div class="mediempty">当前没有已勾选的条目：再点一次「仅看已选」恢复显示全部。</div>';  // modified
 
   box.querySelectorAll('[data-mchk]').forEach(cb => {
     cb.addEventListener('change', e => {
       const r = st.rows[Number(e.target.dataset.mchk)];
       if(!r) return;
       r.selected = e.target.checked;
+      if(st.onlySel){ renderMedia(kind); return; }  // modified: 取消勾选即隐藏
       updateMediaFoot(kind);
     });
   });

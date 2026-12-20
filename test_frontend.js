@@ -23,6 +23,8 @@ function fakeEl(id) {
     querySelector() { return null; },  // modified: 授权列表行内编辑要用
     appendChild() {},
     insertAdjacentElement() {},
+    remove() {},  // modified: 「仅看已选」空态占位节点会被移除
+    setAttribute() {},  // modified: 按钮 aria-pressed
     focus() {}, select() {},
     click() {},  // modified: downloadText 里 a.click() 触发下载
   });
@@ -112,6 +114,32 @@ run(`S.rows = [
 fakeEl('kw').value = '报告';
 run('checkAll(true)');
 assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'true,true,false');
+fakeEl('kw').value = '';
+
+// modified: 「仅看已选」只过滤显示 —— shownRow 同时受名称筛选与勾选约束；
+// 全选/反选/执行范围仍按 rowVisible 算，不会因为开了过滤就失效或缩水。
+run(`S.rows = [
+ {id:'1', path:'1', old_name:'报告A.txt', new_name:'A.txt', status:'ok', selected:true},
+ {id:'2', path:'2', old_name:'报告B.txt', new_name:'B.txt', status:'ok', selected:false},
+ {id:'3', path:'3', old_name:'其他.txt', new_name:'C.txt', status:'ok', selected:true}
+]; refreshRenderedRows=()=>{}; updateStatFromRows=()=>{};`);
+run('setOnlySel(true, true)');
+assert.strictEqual(run("S.rows.filter(shownRow).map(r=>r.id).join(',')"), '1,3');
+assert.strictEqual(run("S.rows.filter(rowVisible).length"), 3, '名称筛选不受仅看已选影响');
+assert.strictEqual(run("executableRows().length"), 2, '执行范围仍是已勾选的可改行');
+run('checkAll(false)');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'false,false,false');
+run('checkAll(true)');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'true,true,true',
+  '开着仅看已选时全选仍能勾上被过滤隐藏的行');
+run('invertSelection()');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'false,false,false');
+fakeEl('kw').value = '报告';
+run('checkAll(true)');
+assert.strictEqual(run("S.rows.map(r=>r.selected).join(',')"), 'true,true,false');
+run('setOnlySel(false, true)');
+assert.strictEqual(run("S.rows.filter(shownRow).length"), 2, '关掉后恢复显示名称筛选命中的行');
+assert.strictEqual(run("S.onlySel"), false);
 fakeEl('kw').value = '';
 
 // 方案 enabled:{} 必须保持“全关”，不能被默认值重新打开。
