@@ -58,6 +58,7 @@ const context = {
   },
   window: {},
   URLSearchParams,
+  confirm: () => true,   // modified: 模板覆盖/删除确认
   setTimeout,
   clearTimeout,
   fetch: async () => { throw new Error('测试中不应发起网络请求'); },
@@ -751,6 +752,34 @@ assert.strictEqual(
   assert.strictEqual(
     run("healthText({no_meta:2, title:1, artist:3, album:0, track:1, year:0})"),
     '标签体检：无标签 2、缺标题 1、缺歌手 3、缺曲目 1');
+
+  // modified: 命名模板示例、自定义新增/编辑/删除与示例预览
+  run("initTemplates()");
+  assert(run("allTemplates('photo').length") >= 8, '照片预设模板至少 8 个');
+  assert(run("allTemplates('music').length") >= 10, '音乐预设模板至少 10 个');
+  assert.strictEqual(run("tplSample('photo', '{date}_{time}_{seq:3}')"),
+    '2026-05-01_081530_001.jpg', '照片模板示例预览');
+  assert.strictEqual(run("tplSample('music', '{track:2}_{artist}_{title}')"),
+    '03_周杰伦_晴天.mp3', '音乐模板示例预览');
+  run("TPL_MGR.kind='music'; TPL_MGR.editId=null; $('tplName').value='我的歌名模板'; $('tplStr').value='{artist} - {title}'; saveTplForm();");
+  assert.strictEqual(run("TPL_CUSTOM.music.length"), 1);
+  assert.strictEqual(run("TPL_CUSTOM.music[0].tpl"), '{artist} - {title}');
+  assert(JSON.parse(storage['rename-tpls-v1']).music[0].name === '我的歌名模板', '模板要持久化到 localStorage');
+  // 同名再保存 = 覆盖更新（不再新增第二条）
+  run("$('tplName').value='我的歌名模板'; $('tplStr').value='{artist} - {track:2} - {title}'; saveTplForm();");
+  assert.strictEqual(run("TPL_CUSTOM.music.length"), 1);
+  assert.strictEqual(run("TPL_CUSTOM.music[0].tpl"), '{artist} - {track:2} - {title}');
+  // 编辑：改名称与内容
+  run("TPL_MGR.editId = TPL_CUSTOM.music[0].id; $('tplName').value='我的模板2'; $('tplStr').value='{title}'; saveTplForm();");
+  assert.strictEqual(run("TPL_CUSTOM.music[0].name"), '我的模板2');
+  // 删除
+  run("deleteTplForm();");
+  assert.strictEqual(run("TPL_CUSTOM.music.length"), 0);
+  // 选用模板会写进输入框与上次状态
+  fakeEl('photoTpl').value = '';
+  run("setTpl('photo', '{date}_{seq:3}', false);");
+  assert.strictEqual(fakeEl('photoTpl').value, '{date}_{seq:3}');
+  assert.strictEqual(JSON.parse(storage['rename-tpl-state-v1']).photo, '{date}_{seq:3}');
 
   console.log('frontend tests: OK');
 })().catch(e => { console.error(e); process.exitCode = 1; });

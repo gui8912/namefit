@@ -105,6 +105,14 @@ main{flex:1;display:flex;min-height:0}
 .progwrap{margin:0 0 8px}
 .progbar{height:6px;background:#1b2029;border-radius:4px;overflow:hidden;margin-bottom:4px}
 .progfill{height:100%;width:0;background:var(--accent);transition:width .2s}
+.tplsel{max-width:190px;flex:0 1 auto}
+.tplrow{display:flex;align-items:center;gap:7px;padding:6px 9px;border-bottom:1px solid var(--line);cursor:pointer}
+.tplrow:last-child{border-bottom:none}
+.tplrow:hover{background:#151a22}
+.tplrow.on{background:rgba(76,141,255,.12)}
+.tplrow .tag{font-size:10px;padding:1px 5px;border-radius:3px;background:#232a36;color:var(--muted);flex:0 0 auto}
+.tplrow .tn{font-size:12px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tplrow .tt{font-size:11px;color:var(--dim);font-family:Consolas,monospace;margin-left:auto;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hspacer{flex:1}
 
 .mediabar input:not([type=checkbox]){
@@ -113,6 +121,7 @@ main{flex:1;display:flex;min-height:0}
 }
 .mediabar input:focus{border-color:var(--accent)}
 .mediabar input.num{flex:0 0 62px;width:62px;min-width:62px;padding:4px 6px;text-align:right}
+.mediabar input.tplin{flex:0 0 auto;min-width:0}
 .mediabar .chk.shift{gap:4px;white-space:nowrap}
 .mlabel{font-size:12px;color:var(--fg);font-weight:600;flex:0 0 auto}
 .medialist{flex:1;overflow:auto;min-height:0}
@@ -667,9 +676,11 @@ details.cfg .inner{padding:0 11px 11px}
   <!-- modified: 照片页 —— 按 EXIF 拍摄时间/机型改名，执行仍走两阶段改名与回滚 -->
   <section class="tabpane" id="panePhotos" hidden>
     <div class="mediawrap">
-            <div class="mediabar">
+      <div class="mediabar">
         <span class="mlabel">命名模板</span>
-        <input id="photoTpl" value="{date}_{time}_{seq}" spellcheck="false" style="width:260px">
+        <select class="sel tplsel" id="photoTplSel" onchange="pickTpl('photo')" title="选择预设或自定义命名模板"></select>
+        <input id="photoTpl" class="tplin" value="{date}_{time}_{seq}" spellcheck="false" style="width:230px">
+        <button class="btn ghost" onclick="openTplMgr('photo')" title="查看示例模板，新增/编辑/保存自定义模板">模板…</button>
         <label class="chk shift" title="相机时钟有偏差或时区差（如差 8 小时填 480）：正数往后加、负数往前减，单位分钟；只影响生成的新文件名，不改文件时间"><input id="photoShift" class="num" type="number" value="0" step="1" min="-10080" max="10080" oninput="onPhotoShift()" onchange="onPhotoShift(true)"> 时差(分)</label>
         <button class="btn" onclick="buildPhotoRows()">生成预览</button>
         <button class="btn ghost" id="photoOnlySel" onclick="toggleMediaOnlySel('photo')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
@@ -690,9 +701,11 @@ details.cfg .inner{padding:0 11px 11px}
   <!-- modified: 音乐页 —— 按 ID3 标签改名 -->
   <section class="tabpane" id="paneMusic" hidden>
     <div class="mediawrap">
-            <div class="mediabar">
+      <div class="mediabar">
         <span class="mlabel">命名模板</span>
-        <input id="musicTpl" value="{track}_{artist}_{title}" spellcheck="false" style="width:280px">
+        <select class="sel tplsel" id="musicTplSel" onchange="pickTpl('music')" title="选择预设或自定义命名模板"></select>
+        <input id="musicTpl" class="tplin" value="{track}_{artist}_{title}" spellcheck="false" style="width:250px">
+        <button class="btn ghost" onclick="openTplMgr('music')" title="查看示例模板，新增/编辑/保存自定义模板">模板…</button>
         <button class="btn" onclick="buildMusicRows()">生成预览</button>
         <button class="btn ghost" id="musicOnlySel" onclick="toggleMediaOnlySel('music')" title="只显示已勾选的条目；再点一次恢复显示全部">仅看已选</button>
         <button class="btn ghost" id="musicOnlyConflict" onclick="toggleMediaOnlyConflict('music')" title="只显示模板展开后同名的冲突条目；改一行新名即可消解">仅看冲突</button>
@@ -790,6 +803,37 @@ details.cfg .inner{padding:0 11px 11px}
       </div>
     </div>
     <div class="foot"><button class="btn" onclick="closeMask('maskTags')">关闭</button></div>
+  </div>
+</div>
+
+<!-- 命名模板管理（照片 / 音乐） -->
+<div class="mask" id="maskTpl">
+  <div class="modal" style="width:min(820px,96vw)">
+    <h3 id="tplTitle">命名模板管理</h3>
+    <div class="body">
+      <div class="hintline" id="tplVars" style="margin-bottom:8px"></div>
+      <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+        <div style="flex:1 1 330px;min-width:290px">
+          <div class="hintline" style="margin-bottom:4px">预设示例与我的模板（点一行载入右侧编辑）</div>
+          <div id="tplList" style="max-height:48vh;overflow:auto;border:1px solid var(--line);border-radius:6px"></div>
+        </div>
+        <div style="flex:1 1 280px;min-width:250px">
+          <div class="hintline" style="margin-bottom:4px">新增 / 编辑</div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <input id="tplName" placeholder="模板名称，例如：拍摄时间_序号" spellcheck="false" style="background:var(--panel2);border:1px solid var(--line2);color:var(--fg);padding:6px 9px;border-radius:5px;outline:none">
+            <input id="tplStr" placeholder="模板内容，例如：{date}_{time}_{seq:3}" spellcheck="false" oninput="updateTplPreview()" style="background:var(--panel2);border:1px solid var(--line2);color:var(--fg);padding:6px 9px;border-radius:5px;outline:none">
+            <div class="hintline" id="tplPreview" style="margin:0"></div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+            <button class="btn sm primary" id="btnTplSave" onclick="saveTplForm()">保存模板</button>
+            <button class="btn sm ghost" id="btnTplDelete" onclick="deleteTplForm()" style="display:none">删除</button>
+            <button class="btn sm ghost" onclick="applyTplForm()">应用到当前页</button>
+          </div>
+          <div class="hintline" id="tplFormHint" style="margin-top:6px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn" onclick="closeMask('maskTpl')">关闭</button></div>
   </div>
 </div>
 
@@ -1309,6 +1353,7 @@ function rememberTextInput(inp){  // modified
 
 async function boot(){
   loadTabPrefs();   // modified: 恢复三页各自的目录与照片/音乐的递归偏好（默认开启）
+  initTemplates();  // modified: 恢复自定义命名模板与上次选用的模板
   try{
     S.state = await api('/api/state');
   }catch(e){
@@ -3801,6 +3846,283 @@ function switchTab(name){
   }
 }
 
+/* ---------------- 命名模板：预设示例 + 自定义新增 / 编辑 / 保存 ---------------- */
+const TPL_PRESETS = {
+  photo: [
+    {name: '拍摄时间_时分秒_序号', tpl: '{date}_{time}_{seq}'},
+    {name: '拍摄时间_时分秒_三位序号', tpl: '{date}_{time}_{seq:3}'},
+    {name: '日期_三位序号', tpl: '{date}_{seq:3}'},
+    {name: '拍摄时间_原名', tpl: '{date}_{time}_{name}'},
+    {name: '原名_拍摄时间', tpl: '{name}_{date}_{time}'},
+    {name: '拍摄时间_机型_三位序号', tpl: '{date}_{time}_{make}_{model}_{seq:3}'},
+    {name: '拍摄时间_尺寸_三位序号', tpl: '{date}_{time}_{w}x{h}_{seq:3}'},
+    {name: '日期_序号_原名', tpl: '{date}_{seq:3}_{name}'},
+  ],
+  music: [
+    {name: '曲目_歌手_标题（默认）', tpl: '{track}_{artist}_{title}'},
+    {name: '曲目补零_歌手_标题', tpl: '{track:2}_{artist}_{title}'},
+    {name: '歌手 - 标题', tpl: '{artist} - {title}'},
+    {name: '曲目补零_歌手 - 标题', tpl: '{track:2}_{artist} - {title}'},
+    {name: '歌手 - 专辑 - 曲目补零_标题', tpl: '{artist} - {album} - {track:2}_{title}'},
+    {name: '碟-曲目补零_歌手_标题', tpl: '{disc}-{track:2}_{artist}_{title}'},
+    {name: '年份_专辑_曲目补零_标题', tpl: '{year}_{album}_{track:2}_{title}'},
+    {name: '歌手_标题', tpl: '{artist}_{title}'},
+    {name: '三位序号_歌手 - 标题', tpl: '{seq:3}_{artist} - {title}'},
+    {name: '原文件名', tpl: '{name}'},
+  ],
+};
+const TPL_STORE_KEY = 'rename-tpls-v1';
+const TPL_STATE_KEY = 'rename-tpl-state-v1';
+const TPL_CUSTOM = {photo: [], music: []};
+const TPL_STATE = {photo: '{date}_{time}_{seq}', music: '{track}_{artist}_{title}'};
+const TPL_MGR = {kind: 'photo', editId: null};
+
+function loadTplStore(){
+  try{
+    const o = JSON.parse(localStorage.getItem(TPL_STORE_KEY) || '{}');
+    ['photo', 'music'].forEach(k => {
+      TPL_CUSTOM[k] = Array.isArray(o[k]) ? o[k]
+        .filter(x => x && typeof x.tpl === 'string' && x.tpl.trim())
+        .map(x => ({id: String(x.id || ('t' + Math.random().toString(36).slice(2, 8))),
+                    name: String(x.name || '未命名模板'), tpl: String(x.tpl)})) : [];
+    });
+    const st = JSON.parse(localStorage.getItem(TPL_STATE_KEY) || '{}');
+    ['photo', 'music'].forEach(k => { if(typeof st[k] === 'string' && st[k]) TPL_STATE[k] = st[k]; });
+  }catch(e){}
+}
+
+function saveTplStore(){
+  try{ localStorage.setItem(TPL_STORE_KEY, JSON.stringify(TPL_CUSTOM)); }catch(e){}
+}
+
+function saveTplState(){
+  try{ localStorage.setItem(TPL_STATE_KEY, JSON.stringify(TPL_STATE)); }catch(e){}
+}
+
+function allTemplates(kind){
+  return TPL_PRESETS[kind].map((x, i) => ({key: 'p' + i, name: x.name, tpl: x.tpl, builtin: true}))
+    .concat(TPL_CUSTOM[kind].map(x => ({key: 'c' + x.id, id: x.id, name: x.name, tpl: x.tpl, builtin: false})));
+}
+
+function initTemplates(){
+  loadTplStore();
+  ['photo', 'music'].forEach(kind => {
+    const inp = $(kind + 'Tpl');
+    if(inp && TPL_STATE[kind]) inp.value = TPL_STATE[kind];
+    renderTplSelect(kind);
+  });
+}
+
+function renderTplSelect(kind){
+  const sel = $(kind + 'TplSel');
+  const inp = $(kind + 'Tpl');
+  if(!sel || !inp) return;
+  const cur = inp.value;
+  const list = allTemplates(kind);
+  const presets = list.filter(x => x.builtin), custom = list.filter(x => !x.builtin);
+  let html = '<optgroup label="预设示例">' + presets.map(x =>
+    '<option value="' + x.key + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
+  if(custom.length){
+    html += '<optgroup label="我的模板">' + custom.map(x =>
+      '<option value="' + x.key + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
+  }
+  html += '<optgroup label="管理"><option value="__manage__">模板管理…</option></optgroup>';
+  // 当前输入没匹配到任何模板时，最前面给一个「自定义（当前输入）」占位
+  if(!list.some(x => x.tpl === cur)){
+    html = '<option value="__custom__">自定义（当前输入）</option>' + html;
+  }
+  sel.innerHTML = html;
+  const hit = list.find(x => x.tpl === cur);
+  sel.value = hit ? hit.key : '__custom__';
+}
+
+function onTplInput(kind){
+  const inp = $(kind + 'Tpl');
+  if(!inp) return;
+  TPL_STATE[kind] = inp.value;
+  saveTplState();
+  renderTplSelect(kind);
+}
+
+function pickTpl(kind){
+  const sel = $(kind + 'TplSel');
+  if(!sel) return;
+  const v = sel.value;
+  if(v === '__manage__'){ renderTplSelect(kind); openTplMgr(kind); return; }
+  if(v === '__custom__') return;
+  const t = allTemplates(kind).find(x => x.key === v);
+  if(!t) return;
+  setTpl(kind, t.tpl, true);
+}
+
+function setTpl(kind, tpl, rebuild){
+  const inp = $(kind + 'Tpl');
+  if(!inp) return;
+  inp.value = tpl;
+  TPL_STATE[kind] = tpl;
+  saveTplState();
+  renderTplSelect(kind);
+  if(rebuild && MEDIA[kind] && MEDIA[kind].items.length) buildMediaRows(kind);
+}
+
+// 用当前扫描到的第一条（没有则用固定样例）实时预览模板展开后的文件名
+function tplSample(kind, tpl){
+  const list = (MEDIA[kind] && MEDIA[kind].items) || [];
+  let it, ext, total;
+  // 优先用当前扫描到、且确有元数据的条目做示例；没有就用固定样例，保证预览看得懂
+  const real = kind === 'photo'
+    ? list.find(x => !!x.taken)
+    : list.find(x => !!(x.title || x.artist));
+  if(real){
+    it = real;
+    ext = extOf(it.name) || (kind === 'photo' ? '.jpg' : '.mp3');
+    total = Math.max(list.length, 12);
+  }else if(kind === 'photo'){
+    it = {name: 'IMG_0001.jpg', taken: '2026-05-01 08:15:30', mtime: 0,
+          make: 'Canon', model: 'EOS R5', width: 6000, height: 4000};
+    ext = '.jpg'; total = 12;
+  }else{
+    it = {name: 'track01.mp3', title: '晴天', artist: '周杰伦', album: '叶惠美',
+          album_artist: '周杰伦', genre: '流行', track: '3', disc: '1', year: '2003'};
+    ext = '.mp3'; total = 12;
+  }
+  const base = String(expandMediaTpl(tpl || '', it, 0, total, kind) || '').trim();
+  const stemFallback = ext ? it.name.slice(0, it.name.length - ext.length) : it.name;
+  return (base || stemFallback || '未命名') + ext;
+}
+
+function openTplMgr(kind){
+  TPL_MGR.kind = (kind === 'music') ? 'music' : 'photo';
+  TPL_MGR.editId = null;
+  const isPhoto = TPL_MGR.kind === 'photo';
+  $('tplTitle').textContent = '命名模板管理（' + (isPhoto ? '照片' : '音乐') + '）';
+  $('tplVars').textContent = isPhoto
+    ? '可用变量：{date} 拍摄日期 · {time} 时分秒 · {seq} 序号 · {name} 原主名 · {make} 厂商 · {model} 机型 · {w} 宽 · {h} 高；可写 {seq:3} 补零'
+    : '可用变量：{track} 曲目 · {disc} 碟号 · {artist} 歌手 · {album_artist} 专辑歌手 · {title} 标题 · {album} 专辑 · {year} 年份 · {genre} 流派 · {name} 原主名 · {seq} 序号；可写 {track:2} 补零';
+  const inp = $(TPL_MGR.kind + 'Tpl');
+  $('tplName').value = '';
+  $('tplStr').value = inp ? inp.value : '';
+  $('btnTplSave').textContent = '保存为新模板';
+  $('btnTplDelete').style.display = 'none';
+  $('tplFormHint').textContent = '右侧编辑后点「保存为新模板」即可新增；点左侧「我的模板」可修改或删除；预设只读，可另存为自己的模板。';
+  renderTplList();
+  updateTplPreview();
+  openMask('maskTpl');
+}
+
+function loadTplForm(idx){
+  const list = allTemplates(TPL_MGR.kind);
+  const t = list[Number(idx)];
+  if(!t) return;
+  TPL_MGR.editId = t.builtin ? null : t.id;
+  $('tplName').value = t.name;
+  $('tplStr').value = t.tpl;
+  $('btnTplSave').textContent = t.builtin ? '另存为新模板' : '保存修改';
+  $('btnTplDelete').style.display = t.builtin ? 'none' : '';
+  $('tplFormHint').textContent = t.builtin
+    ? '这是预设模板（只读）；改个名字点「另存为新模板」即可变成自己的模板。'
+    : '正在编辑我的模板；修改后点「保存修改」。';
+  renderTplList();
+  updateTplPreview();
+}
+
+function renderTplList(){
+  const box = $('tplList');
+  if(!box) return;
+  const list = allTemplates(TPL_MGR.kind);
+  box.innerHTML = list.map((t, i) =>
+    '<div class="tplrow' + ((!t.builtin && TPL_MGR.editId === t.id) ? ' on' : '')
+    + '" data-ti="' + i + '">'
+    + '<span class="tag">' + (t.builtin ? '预设' : '我的') + '</span>'
+    + '<span class="tn" title="' + esc(t.name) + '">' + esc(t.name) + '</span>'
+    + '<span class="tt" title="' + esc(t.tpl) + '">' + esc(t.tpl) + '</span>'
+    + '<button class="btn sm ghost" data-tapply="' + i + '">应用</button>'
+    + '</div>').join('');
+  box.querySelectorAll('.tplrow').forEach(row => {
+    row.addEventListener('click', e => {
+      if(e.target && e.target.dataset && e.target.dataset.tapply !== undefined) return;
+      loadTplForm(row.dataset.ti);
+    });
+  });
+  box.querySelectorAll('[data-tapply]').forEach(b => {
+    b.addEventListener('click', e => {
+      e.stopPropagation();
+      const t = list[Number(b.dataset.tapply)];
+      if(!t) return;
+      setTpl(TPL_MGR.kind, t.tpl, true);
+      toast('已应用模板：' + t.name, 'ok');
+    });
+  });
+}
+
+function updateTplPreview(){
+  const pv = $('tplPreview');
+  if(!pv) return;
+  const tpl = ($('tplStr') && $('tplStr').value) || '';
+  pv.textContent = tpl.trim()
+    ? ('示例：' + tplSample(TPL_MGR.kind, tpl.trim()))
+    : '模板为空，请填写（例如 {date}_{seq:3}）';
+}
+
+function saveTplForm(){
+  const kind = TPL_MGR.kind;
+  const name = ($('tplName').value || '').trim();
+  const tpl = ($('tplStr').value || '').trim();
+  if(!name) return toast('请填写模板名称', 'err');
+  if(!tpl) return toast('请填写模板内容', 'err');
+  if(TPL_MGR.editId){
+    const it = TPL_CUSTOM[kind].find(x => x.id === TPL_MGR.editId);
+    if(!it) return toast('模板不存在，可能已被删除', 'err');
+    it.name = name; it.tpl = tpl;
+    saveTplStore();
+    renderTplList(); renderTplSelect(kind);
+    toast('已保存修改：' + name, 'ok');
+    return;
+  }
+  const dup = TPL_CUSTOM[kind].find(x => x.name === name);
+  if(dup && !confirm('已有同名的自定义模板「' + name + '」，覆盖它？')) return;
+  if(dup){
+    dup.tpl = tpl;
+    TPL_MGR.editId = dup.id;
+  }else{
+    const id = 't' + Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36);
+    TPL_CUSTOM[kind].push({id: id, name: name, tpl: tpl});
+    TPL_MGR.editId = id;
+  }
+  saveTplStore();
+  renderTplList(); renderTplSelect(kind);
+  $('btnTplSave').textContent = '保存修改';
+  $('btnTplDelete').style.display = '';
+  $('tplFormHint').textContent = '已保存到「我的模板」；可在下拉框里随时选用。';
+  toast('已保存模板：' + name, 'ok');
+}
+
+function deleteTplForm(){
+  const kind = TPL_MGR.kind;
+  if(!TPL_MGR.editId) return;
+  const it = TPL_CUSTOM[kind].find(x => x.id === TPL_MGR.editId);
+  if(!it) return;
+  if(!confirm('删除自定义模板「' + it.name + '」？')) return;
+  TPL_CUSTOM[kind] = TPL_CUSTOM[kind].filter(x => x.id !== TPL_MGR.editId);
+  saveTplStore();
+  TPL_MGR.editId = null;
+  $('tplName').value = '';
+  $('tplStr').value = '';
+  $('btnTplSave').textContent = '保存为新模板';
+  $('btnTplDelete').style.display = 'none';
+  $('tplFormHint').textContent = '已删除该自定义模板。';
+  renderTplList(); renderTplSelect(kind);
+  updateTplPreview();
+  toast('已删除模板', 'ok');
+}
+
+function applyTplForm(){
+  const tpl = ($('tplStr').value || '').trim();
+  if(!tpl) return toast('模板内容为空', 'err');
+  setTpl(TPL_MGR.kind, tpl, true);
+  toast('已应用到当前页', 'ok');
+}
+
 function pad2(n){ return String(n).padStart(2, '0'); }
 
 // 取扩展名：媒体文件名都是标准后缀，按「点 + 1~6 位字母数字」判断即可
@@ -4218,6 +4540,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }catch(e){}
   $('path').addEventListener('keydown', e => { if(e.key === 'Enter') scanOrMedia(); });
   $('path').addEventListener('input', () => { TAB_PATHS[activeTab()] = $('path').value; });
+  ['photo', 'music'].forEach(kind => {
+    const el = $(kind + 'Tpl');
+    if(el) el.addEventListener('input', () => onTplInput(kind));
+  });
   // modified: 粘贴/输入目录后离开输入框（change）即自动扫描媒体页
   $('path').addEventListener('change', () => {
     const tab = activeTab();
